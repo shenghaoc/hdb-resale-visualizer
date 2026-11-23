@@ -765,28 +765,30 @@ export function DetailDrawer({
                     </Card>
                   </section>
 
-                  {nearbyStations.length > 0 && (
+                  {/* Published exits do not depend on the walking-time stations: a detail can carry either. */}
+                  {(nearbyStations.length > 0 || detail?.nearbyMrtExits !== undefined) && (
                     <section>
                       <h3 className="v2-section-title mb-3 flex items-center gap-2">
                         <TrainFront data-icon className="size-4" aria-hidden="true" />
                         {t("detail.connectivity")}
                       </h3>
-                      <AmenityCard
-                        nearbyItems={nearbyStations.map((mrt) => ({
-                          name: mrt.stationName,
-                          distanceMeters: mrt.distanceMeters,
-                          walkingTimeSeconds: mrt.walkingTimeSeconds,
-                        }))}
-                        showLabel={false}
-                        showMrtLineColors
-                        t={t}
-                        locale={locale}
-                      />
+                      {nearbyStations.length > 0 ? (
+                        <AmenityCard
+                          nearbyItems={nearbyStations.map((mrt) => ({
+                            name: mrt.stationName,
+                            distanceMeters: mrt.distanceMeters,
+                            walkingTimeSeconds: mrt.walkingTimeSeconds,
+                          }))}
+                          showLabel={false}
+                          showMrtLineColors
+                          t={t}
+                          locale={locale}
+                        />
+                      ) : null}
                       {currentSummary ? (
                         <NearbyMrtExits
                           key={currentSummary.addressKey}
-                          lat={currentSummary.coordinates.lat}
-                          lng={currentSummary.coordinates.lng}
+                          exits={detail?.nearbyMrtExits}
                         />
                       ) : null}
                     </section>
