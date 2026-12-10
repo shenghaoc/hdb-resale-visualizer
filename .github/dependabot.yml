@@ -1,3 +1,31 @@
+# Two sets of packages must be upgraded as a whole. Dependabot can update only
+# part of each set, so a pull request from the `toolchain` or `playwright`
+# group is a reminder, not a finished upgrade. `vp run check:toolchain` (the
+# first step of `vp run check`) fails on such a pull request and names each
+# mismatch. Finish the upgrade on a branch of your own:
+#
+# toolchain (pnpm-workspace.yaml catalog: vite-plus, vite, vitest,
+# @vitest/browser-playwright). Dependabot cannot update `vite`, which is an npm
+# alias to @voidzero-dev/vite-plus-core.
+#   1. Set the `vite-plus` catalog version and run `vp install`.
+#   2. Run `pnpm exec vp migrate --no-interactive --no-agent --no-editor
+#      --no-hooks`. The project-local vp sets the `vite` alias, `vitest` and
+#      `@vitest/browser-playwright` to the versions that this vite-plus release
+#      is built against. A global `vp` migrates to its own version instead.
+#   3. Keep the pnpm-workspace.yaml and pnpm-lock.yaml changes. Discard
+#      unrelated edits, for example to workflow files.
+#
+# playwright (package.json: playwright, @playwright/test). Dependabot cannot
+# update the container image tags.
+#   1. Set both packages to the same exact version.
+#   2. In .github/workflows/e2e.yml, set `container.image` of the `e2e-smoke`
+#      and `browser-tests` jobs to `mcr.microsoft.com/playwright:v<version>-noble`
+#      with that version. The check reads only these image values, not
+#      comments, so also update the version comments by hand.
+#   3. Run `vp install`.
+#
+# The first group that matches a package wins, so these two groups must stay
+# above `vite`, `testing` and `miscellaneous`.
 version: 2
 updates:
   - package-ecosystem: "npm"
@@ -38,9 +66,21 @@ updates:
         update-types:
           - "minor"
           - "patch"
+      # No `update-types` on these two groups: a major update must also arrive
+      # as one pull request for the whole set.
+      toolchain:
+        patterns:
+          - "vite-plus"
+          - "vite"
+          - "@voidzero-dev/vite-plus-core"
+          - "vitest"
+          - "@vitest/*"
+      playwright:
+        patterns:
+          - "playwright"
+          - "@playwright/test"
       vite:
         patterns:
-          - "vite"
           - "@vitejs/*"
           - "@tailwindcss/vite"
           - "tailwindcss"
@@ -72,8 +112,6 @@ updates:
           - "patch"
       testing:
         patterns:
-          - "vitest"
-          - "@playwright/test"
           - "@testing-library/*"
           - "jsdom"
           - "fast-check"

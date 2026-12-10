@@ -116,6 +116,7 @@ vp install             # clean install from the lockfile (what CI runs)
 vp dev                 # Vite dev server (UI-only)
 vp run dev:functions   # build + Wrangler dev (UI + /api/* + local D1)
 vp run check:boundaries # script/runtime import boundary check
+vp run check:toolchain # Vite+ catalog set and Playwright packages/images are in sync
 vp run build           # production build (no D1 dependency)
 vp run build:full      # build + remote D1 sync (maintainers only)
 vp preview             # vite preview of the built bundle

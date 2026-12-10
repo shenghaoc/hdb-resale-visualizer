@@ -102,6 +102,9 @@ jobs:
   # system dependencies are pre-installed; no `playwright install` step needed.
   # The @playwright/test version is pinned exactly to 1.65.2 in package.json
   # to match the mcr.microsoft.com/playwright:v1.65.2-noble image.
+  # `vp run check:toolchain` (base CI) fails when the packages and the two
+  # image tags in this file differ; see .github/dependabot.yml for the upgrade
+  # procedure.
   e2e-smoke:
     runs-on: ubuntu-latest
     container:

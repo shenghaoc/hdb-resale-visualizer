@@ -66,6 +66,7 @@ vp run dev:functions   # Build and run the Worker/API against local D1
 vp run sync-data       # Refresh remote D1 from official sources
 vp run sync-data:neon  # Manual Neon refresh (isolated benchmark branch only; see docs/neon-monthly-refresh-policy.md)
 vp run check:boundaries # Enforce script/runtime import boundaries
+vp run check:toolchain # Vite+ catalog set and Playwright packages/images are in sync
 vp run format          # Write formatting fixes
 vp run format:check    # Check formatting only
 vp run typecheck       # Strict TypeScript verification
