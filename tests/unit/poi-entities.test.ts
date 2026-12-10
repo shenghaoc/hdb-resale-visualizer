@@ -237,6 +237,24 @@ function checkScopeCountsSources(build: ScopedBuild): void {
   expect(entityOf(result, park).corroborationScope).toBe("single-source-by-design");
 }
 
+/** A decision is used as the kind of its observations: one decided as another kind was decided by other rules. */
+function checkDecisionKind(build: Build): void {
+  const x = hawker(NEA, "x");
+  const y = hawker(SECOND, "y");
+  const asSchool: PairDecision = {
+    ...decision(x, y, "rule-supported", "R-RS-REGISTER-EXACT"),
+    features: features({ kind: "school", name: "EXACT", geo: "NA", registerNameUnique: true }),
+  };
+  expect(() => build([x, y], [asSchool])).toThrow(/decided as school, not as hawker_centre/);
+  const first = hawker(NEA, "first");
+  const second = hawker(NEA, "second");
+  const collapseAsStation: PairDecision = {
+    ...decision(first, second, "collapse", "R-COLLAPSE-FOOTPRINT"),
+    features: features({ kind: "mrt_station" }),
+  };
+  expect(() => build([first, second], [collapseAsStation])).toThrow(/decided as mrt_station/);
+}
+
 const STALE_VERSION = "0".repeat(64);
 
 /**
@@ -727,6 +745,24 @@ describe("buildEntities", () => {
       };
     };
     expect(() => checkScopeCountsSources(byGroups)).toThrow();
+  });
+
+  it("refuses a decision whose kind is not the kind of its observations", () => {
+    checkDecisionKind(real);
+  });
+
+  it("refuses a builder that does not compare a decision's kind with its observations", () => {
+    const kindOf = (observations: readonly EntityObservation[], record: string) =>
+      observations.find((member) => member.recordId === record)?.kind ?? "park";
+    const ignoresKind: Build = (observations, decisions) =>
+      real(
+        observations,
+        decisions.map((candidate) => ({
+          ...candidate,
+          features: { ...candidate.features, kind: kindOf(observations, candidate.a) },
+        })),
+      );
+    expect(() => checkDecisionKind(ignoresKind)).toThrow();
   });
 
   it("refuses a decision made under another rule set, except a retained rejection", () => {

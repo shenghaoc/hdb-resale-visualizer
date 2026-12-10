@@ -193,6 +193,11 @@ export function buildEntities(input: EntityBuildInput, ruleSet: PoiRuleSet): Ent
       throw new Error(`pair ${decision.a}, ${decision.b} is decided twice`);
     seenPairs.add(pairKey);
     if (a.kind !== b.kind) throw new Error(`pair ${decision.a}, ${decision.b} mixes two kinds`);
+    if (decision.features.kind !== a.kind) {
+      throw new Error(
+        `pair ${decision.a}, ${decision.b} was decided as ${decision.features.kind}, not as ${a.kind}`,
+      );
+    }
     const sameSource = a.sourceId === b.sourceId;
     const sameGroup =
       sourceOf(decision.a).independenceGroup === sourceOf(decision.b).independenceGroup;

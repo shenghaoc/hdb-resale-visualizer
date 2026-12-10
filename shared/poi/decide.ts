@@ -314,7 +314,25 @@ export type PoiRuleSetInputs = {
   readonly aliasDictionaries: PoiAliasDictionaries;
 };
 
-/** The rule set for a registry and its alias dictionaries, with the tables and thresholds of this module. */
+/** A deep copy of a JSON value that is frozen at every level. */
+function frozenCopy<T>(value: T): T;
+function frozenCopy(value: unknown): unknown {
+  if (Array.isArray(value)) return Object.freeze(value.map((item) => frozenCopy(item)));
+  if (typeof value === "object" && value !== null) {
+    return Object.freeze(
+      Object.fromEntries(Object.entries(value).map(([key, item]) => [key, frozenCopy(item)])),
+    );
+  }
+  return value;
+}
+
+/** The rule sets `buildRuleSet` made. Only these are immutable, so only their version is remembered. */
+const builtRuleSets = new WeakSet<PoiRuleSet>();
+
+/**
+ * The rule set for a registry and its alias dictionaries, with the tables and thresholds of this module. The result
+ * is a frozen snapshot: it shares nothing with the inputs or with this module's tables, and a write to it throws.
+ */
 export function buildRuleSet(inputs: PoiRuleSetInputs): PoiRuleSet {
   const sources = inputs.sources
     .map((source) => ({ ...source, kinds: [...source.kinds].sort(compareBytes) }))
@@ -324,7 +342,7 @@ export function buildRuleSet(inputs: PoiRuleSetInputs): PoiRuleSet {
       throw new Error(`buildRuleSet: source "${source.sourceId}" is listed twice`);
     }
   }
-  return {
+  const ruleSet = frozenCopy<PoiRuleSet>({
     schema: POI_RULE_SET_SCHEMA,
     crossSourceRules: CROSS_SOURCE_RULES,
     intraSourceRules: INTRA_SOURCE_RULES,
@@ -340,18 +358,23 @@ export function buildRuleSet(inputs: PoiRuleSetInputs): PoiRuleSet {
     lexicon: POI_LEXICON,
     aliasDictionaries: inputs.aliasDictionaries,
     sources,
-  };
+  });
+  builtRuleSets.add(ruleSet);
+  return ruleSet;
 }
 
-/** One hash per rule-set object. A rule set is immutable: a changed rule set is a new object. */
 const versionOfRuleSet = new WeakMap<PoiRuleSet, string>();
 
-/** `rule_set_version`: the SHA-256 of the whole document, so a change to any input changes it (R7.5). */
+/**
+ * `rule_set_version`: the SHA-256 of the whole document, so a change to any input changes it (R7.5). The hash of a
+ * frozen snapshot from `buildRuleSet` is computed once; any other object is hashed on every call, because it can
+ * change between calls.
+ */
 export function ruleSetVersion(ruleSet: PoiRuleSet): string {
   const known = versionOfRuleSet.get(ruleSet);
   if (known !== undefined) return known;
   const version = sha256Hex(canonicalJson(ruleSet));
-  versionOfRuleSet.set(ruleSet, version);
+  if (builtRuleSets.has(ruleSet)) versionOfRuleSet.set(ruleSet, version);
   return version;
 }
 
@@ -369,15 +392,17 @@ export function geoBand(
   form: GeometryForm,
   distanceMetres: number | null,
 ): GeoBand {
-  if (distanceMetres === null) return "NA";
-  if (!Number.isFinite(distanceMetres) || distanceMetres < 0) {
-    throw new Error("geoBand: a distance must be a finite, non-negative number of metres");
-  }
+  // The form is checked first: a kind without an outline band has no outline feature, also when a side has no
+  // geometry.
   const band = form === "point" ? ruleSet.bands[kind].point : ruleSet.bands[kind].outline;
   const radius = ruleSet.candidates.radii[kind];
   const outerMetres = form === "point" ? radius.pointMetres : radius.outlineMetres;
   if (band === null || outerMetres === null) {
     throw new Error(`geoBand: kind ${kind} has no ${form} band`);
+  }
+  if (distanceMetres === null) return "NA";
+  if (!Number.isFinite(distanceMetres) || distanceMetres < 0) {
+    throw new Error("geoBand: a distance must be a finite, non-negative number of metres");
   }
   if (distanceMetres <= band.t1Metres) return "T1";
   if (distanceMetres <= band.t2Metres) return "T2";
@@ -559,11 +584,19 @@ type Item = {
   readonly sides: readonly [string, string];
 };
 
-function admittedSource(ruleSet: PoiRuleSet, sourceId: string): PoiSourceRegistryEntry {
+/** The registry entry of a pair's source, which must be admitted and must cover the kind the pair is decided as. */
+function admittedSource(
+  ruleSet: PoiRuleSet,
+  sourceId: string,
+  kind: PoiKind,
+): PoiSourceRegistryEntry {
   const source = ruleSet.sources.find((entry) => entry.sourceId === sourceId);
   if (source === undefined) throw new Error(`source "${sourceId}" is not in the registry`);
   if (source.admissionStatus !== "admitted") {
     throw new Error(`source "${sourceId}" is not admitted, so nothing of it may be resolved`);
+  }
+  if (!source.kinds.includes(kind)) {
+    throw new Error(`source "${sourceId}" does not cover kind ${kind}`);
   }
   return source;
 }
@@ -584,8 +617,8 @@ function comparePairs(
  * Decides every candidate pair of two different sources (design section 8). The result is a function of the set of
  * pairs: it has one decision per pair, sorted by record ids, whatever the input order.
  *
- * Both sources must be admitted and in different independence groups (R7.2); anything else is an error, because a
- * pair that cannot corroborate has no class in the rule table. The caller leaves out observations of quarantined
+ * Both sources must be admitted, cover the kind of the pair's features and be in different independence groups
+ * (R7.2); anything else is an error, because a pair that cannot corroborate has no class in the rule table. The caller leaves out observations of quarantined
  * publications.
  */
 export function decideCrossSourcePairs(
@@ -595,8 +628,8 @@ export function decideCrossSourcePairs(
   const version = ruleSetVersion(ruleSet);
   const items: Item[] = pairs.map((pair) => {
     const [a, b] = orderEndpoints(pair.a, pair.b);
-    const sourceA = admittedSource(ruleSet, a.sourceId);
-    const sourceB = admittedSource(ruleSet, b.sourceId);
+    const sourceA = admittedSource(ruleSet, a.sourceId, pair.features.kind);
+    const sourceB = admittedSource(ruleSet, b.sourceId, pair.features.kind);
     if (sourceA.sourceId === sourceB.sourceId) {
       throw new Error(
         `${a.recordId} and ${b.recordId} are of one source: use decideIntraSourcePair`,
@@ -722,8 +755,10 @@ export function decideCrossSourcePairs(
 /** Decides two records of one source: a collapse, a flagged collision, or two distinct records. */
 export function decideIntraSourcePair(pair: IntraSourcePair, ruleSet: PoiRuleSet): PairDecision {
   const [a, b] = orderEndpoints(pair.a, pair.b);
+  const { kind } = pair.features;
   if (
-    admittedSource(ruleSet, a.sourceId).sourceId !== admittedSource(ruleSet, b.sourceId).sourceId
+    admittedSource(ruleSet, a.sourceId, kind).sourceId !==
+    admittedSource(ruleSet, b.sourceId, kind).sourceId
   ) {
     throw new Error(
       `${a.recordId} and ${b.recordId} are of two sources: use decideCrossSourcePairs`,

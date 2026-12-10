@@ -29,7 +29,7 @@ import {
   type PairFeatures,
   type PoiRuleSet,
 } from "../../shared/poi/decide";
-import { POI_KINDS } from "../../shared/poi/kinds";
+import { POI_KINDS, type PoiKind } from "../../shared/poi/kinds";
 import { NAME_CHANNELS } from "../../shared/poi/name-channel";
 import { sha256Hex } from "../../shared/poi/sha256";
 import {
@@ -770,6 +770,52 @@ describe("tiers and exclusivity", () => {
     });
   });
 
+  /** Every source covers every kind: the registry of a decider that does not look at a source's kinds. */
+  const EVERY_KIND_RULE_SET = buildRuleSet({
+    sources: TEST_SOURCES.map((source) => ({ ...source, kinds: POI_KINDS })),
+    aliasDictionaries: TEST_ALIAS_DICTIONARIES,
+  });
+
+  /**
+   * A pair is decided as a kind that both of its sources cover. Two hawker sources given the kind `school` would
+   * otherwise reach the register rule, which is for schools only.
+   */
+  function checkPairKindIsCovered(decide: Decide): void {
+    const pair = { a: hawker(NEA, "x"), b: hawker(SECOND, "y") };
+    const asSchool = features({
+      kind: "school",
+      name: "EXACT",
+      geo: "NA",
+      registerNameUnique: true,
+    });
+    expect(() => decide([{ ...pair, features: asSchool }])).toThrow(/does not cover kind school/);
+    // One side covers the kind, the other does not.
+    const station = features({ kind: "mrt_station", name: "EXACT", geo: "T1" });
+    expect(() => decide([{ a: station_(LTA), b: hawker(NEA, "x"), features: station }])).toThrow(
+      /does not cover kind mrt_station/,
+    );
+    expect(decide([{ ...pair, features: { ...asSchool, kind: "hawker_centre" } }])).toHaveLength(1);
+  }
+  const station_ = (source: string) => station(source, "s");
+
+  it("refuses a pair whose kind one of its sources does not cover", () => {
+    checkPairKindIsCovered(real);
+  });
+
+  it("refuses a decider that does not look at the kinds of a source", () => {
+    const ignoresKinds: Decide = (pairs) => decideCrossSourcePairs(pairs, EVERY_KIND_RULE_SET);
+    expect(() => checkPairKindIsCovered(ignoresKinds)).toThrow();
+    // Without the check, the hawker pair is decided by the rule that is for schools only.
+    const [decision] = ignoresKinds([
+      {
+        a: hawker(NEA, "x"),
+        b: hawker(SECOND, "y"),
+        features: features({ kind: "school", name: "EXACT", geo: "NA", registerNameUnique: true }),
+      },
+    ]);
+    expect(decision.ruleIds).toEqual(["R-RS-REGISTER-EXACT"]);
+  });
+
   it("refuses pairs that R7.2 does not allow to be resolved", () => {
     const f = features({ name: "EXACT", geo: "T1" });
     const x = hawker(NEA, "x");
@@ -916,6 +962,79 @@ describe("rule_set_version", () => {
     expect(ruleSetVersion(reordered)).toBe(ruleSetVersion(TEST_RULE_SET));
   });
 
+  type Build = typeof buildRuleSet;
+
+  /**
+   * The rule set is a snapshot. A change to the inputs after the build changes neither the rule set nor its
+   * version, and a write to the rule set throws, so the version remembered for it cannot go stale.
+   */
+  function checkRuleSetIsASnapshot(build: Build): void {
+    const dictionary: Record<string, string> = { DT18: "TELOK AYER" };
+    const kinds: PoiKind[] = ["mrt_station"];
+    const source = {
+      sourceId: "one-source",
+      independenceGroup: "one-group",
+      anchorRank: 10,
+      admissionStatus: "admitted" as const,
+      kinds,
+    };
+    const sources = [source];
+    const ruleSet = build({ sources, aliasDictionaries: { registry: dictionary } });
+    const before = ruleSetVersion(ruleSet);
+    const document = canonicalJson(ruleSet);
+
+    dictionary.DT18 = "HUME";
+    dictionary.DT4 = "HUME";
+    kinds.push("park");
+    source.independenceGroup = "another-group";
+    sources.push({ ...source, sourceId: "second-source" });
+
+    expect(canonicalJson(ruleSet)).toBe(document);
+    expect(ruleSetVersion(ruleSet)).toBe(before);
+    expect(ruleSetVersion(ruleSet)).toBe(sha256Hex(canonicalJson(ruleSet)));
+
+    const writable = ruleSet as unknown as {
+      aliasDictionaries: Record<string, Record<string, string>>;
+      sources: { anchorRank: number }[];
+      bands: Record<string, { point: { t1Metres: number } }>;
+      crossSourceRules: unknown[];
+      footprintCollapseMetres: number;
+    };
+    expect(() => {
+      writable.aliasDictionaries.registry.DT18 = "HUME";
+    }).toThrow(TypeError);
+    expect(() => {
+      writable.sources[0].anchorRank = 99;
+    }).toThrow(TypeError);
+    expect(() => {
+      writable.bands.school.point.t1Metres = 1;
+    }).toThrow(TypeError);
+    expect(() => writable.crossSourceRules.pop()).toThrow(TypeError);
+    expect(() => {
+      writable.footprintCollapseMetres = 1;
+    }).toThrow(TypeError);
+  }
+
+  it("is a frozen snapshot of its inputs", () => {
+    checkRuleSetIsASnapshot(buildRuleSet);
+    // The module's own tables are copied too, and stay as they were.
+    expect(TEST_RULE_SET.crossSourceRules).not.toBe(CROSS_SOURCE_RULES);
+    expect(TEST_RULE_SET.crossSourceRules).toEqual(CROSS_SOURCE_RULES);
+  });
+
+  it("refuses a rule set that keeps its inputs by reference", () => {
+    const byReference: Build = (inputs) => ({ ...TEST_RULE_SET, ...inputs });
+    expect(() => checkRuleSetIsASnapshot(byReference)).toThrow();
+  });
+
+  it("hashes a rule set that buildRuleSet did not make on every call", () => {
+    const dictionary: Record<string, string> = { DT18: "TELOK AYER" };
+    const handMade = { ...TEST_RULE_SET, aliasDictionaries: { registry: dictionary } };
+    const before = ruleSetVersion(handMade);
+    dictionary.DT18 = "HUME";
+    expect(ruleSetVersion(handMade)).not.toBe(before);
+  });
+
   it("refuses a registry that lists a source twice", () => {
     expect(() =>
       buildRuleSet({ sources: [...TEST_SOURCES, TEST_SOURCES[0]], aliasDictionaries: {} }),
@@ -963,6 +1082,30 @@ describe("pair features", () => {
     };
     expect(geoBand(TEST_RULE_SET, "school", "point", 650)).toBe("BEYOND");
     expect(geoBand(wider, "school", "point", 650)).toBe("FAR");
+  });
+
+  type Band = typeof geoBand;
+
+  /** A kind without an outline band has no outline feature, whatever the distance, also when there is none. */
+  function checkFormIsValidatedFirst(band: Band): void {
+    for (const kind of ["mrt_exit", "school", "supermarket", "hawker_centre"] as const) {
+      for (const metres of [null, 0, 10]) {
+        expect(() => band(TEST_RULE_SET, kind, "outline", metres), kind).toThrow(/no outline band/);
+      }
+      expect(band(TEST_RULE_SET, kind, "point", null)).toBe("NA");
+    }
+    expect(band(TEST_RULE_SET, "mrt_station", "outline", null)).toBe("NA");
+    expect(band(TEST_RULE_SET, "park", "outline", null)).toBe("NA");
+  }
+
+  it("checks that the kind has the form before it answers NA", () => {
+    checkFormIsValidatedFirst(geoBand);
+  });
+
+  it("refuses a band that answers NA before it checks the form", () => {
+    const naFirst: Band = (ruleSet, kind, form, metres) =>
+      metres === null ? "NA" : geoBand(ruleSet, kind, form, metres);
+    expect(() => checkFormIsValidatedFirst(naFirst)).toThrow();
   });
 
   it("refuses a distance that is not a length and a form the kind does not have", () => {
@@ -1136,10 +1279,38 @@ describe("intra-source policy", () => {
     expect(decide({ identityKey: "EQ", geo: "NA" }).ruleIds).toEqual(["R-AMB-INTRA-COLLISION"]);
   });
 
+  type DecideIntra = typeof decideIntraSourcePair;
+
+  /** Two records of one source are decided as a kind that the source covers. */
+  function checkIntraKindIsCovered(decideIntra: DecideIntra): void {
+    const pair = { a: exit("21121"), b: exit("21122") };
+    expect(() =>
+      decideIntra({ ...pair, features: { ...DISTINCT, kind: "school" } }, TEST_RULE_SET),
+    ).toThrow(/does not cover kind school/);
+    expect(decideIntra({ ...pair, features: DISTINCT }, TEST_RULE_SET).class).toBe("rejected");
+  }
+
+  it("refuses a pair whose kind its source does not cover", () => {
+    checkIntraKindIsCovered(decideIntraSourcePair);
+  });
+
+  it("refuses an intra-source decider that does not look at the kinds of a source", () => {
+    const everyKind = buildRuleSet({
+      sources: TEST_SOURCES.map((source) => ({ ...source, kinds: POI_KINDS })),
+      aliasDictionaries: TEST_ALIAS_DICTIONARIES,
+    });
+    const ignoresKinds: DecideIntra = (pair) => decideIntraSourcePair(pair, everyKind);
+    expect(() => checkIntraKindIsCovered(ignoresKinds)).toThrow();
+  });
+
   it("refuses two sources, and a policy that would let one source corroborate itself", () => {
     expect(() =>
       decideIntraSourcePair(
-        { a: exit("21121"), b: endpoint(URA, "mrt_station", "1"), features: DISTINCT },
+        {
+          a: exit("21121"),
+          b: endpoint(URA, "mrt_station", "1"),
+          features: { ...DISTINCT, kind: "mrt_station" },
+        },
         TEST_RULE_SET,
       ),
     ).toThrow(/two sources/);
