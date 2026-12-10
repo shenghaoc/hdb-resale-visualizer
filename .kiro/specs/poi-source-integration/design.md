@@ -1,6 +1,6 @@
 # Design: POI Source Integration
 
-> Status: Proposed. This spec adds no code, migration or data. The source-by-source analysis (licences, coverage, quality and the admission recommendation) is in the evidence attached to PR #428, with its commands in the PR description, not in the repository. OpenStreetMap is excluded by the owner's decision of 2026-10-10. Section 10 is a key list, not DDL.
+> Status: In progress; `tasks.md` shows what is merged. No source is admitted and no data is loaded. The source-by-source analysis (licences, coverage, quality and the admission recommendation) is in the evidence attached to PR #428, with its commands in the PR description, not in the repository. OpenStreetMap is excluded by the owner's decision of 2026-10-10. Section 10 is a key list, not DDL.
 
 ## Problem
 
@@ -127,13 +127,13 @@ Two identities are kept apart. The record id is a hash of source, kind and recor
 
 ### 10. Storage
 
-New Neon-only tables in numbered `sql/neon/00N_poi_*.sql` files; none of the nine publisher-scanned tables changes. The DDL and constraint names wait for the migration pull request.
+New Neon-only tables in numbered `sql/neon/00N_poi_*.sql` files; none of the nine publisher-scanned tables changes. The DDL and constraint names of the tables are in `sql/neon/002_poi_provenance.sql`; the two views come with the phase that first fills them.
 
 | Table | Key and constraints | Holds |
 | --- | --- | --- |
 | `poi_source` | PK `source_id`; checks on `licence_class`, `position_method` and `admission_status` | the registry of section 2 |
 | `poi_publication` | PK `publication_id`; unique `(source_id, content_sha256)`; at most one `accepted` per source | status, counts, validation report, `rule_set_version` |
-| `poi_observation` | PK `observation_id` (record id and publication id, section 9); `record_id` indexed, unique per publication; references publication and source; longitude/latitude range checks, both or neither; an excluded row needs a code; generated `location` (`geography`) and `loc_svy21` (`geometry(Point,3414)`); GiST on `loc_svy21` and the footprint, trigram index on the normalised name | the observations of section 4 |
+| `poi_observation` | PK `observation_id` (record id and publication id, section 9); `record_id` indexed, unique per publication; references publication and source; longitude/latitude checks against the admission box, both or neither; an excluded row needs a code; generated `location` (`geography`), `loc_svy21` (`geometry(Point,3414)`) and `footprint_svy21`; GiST on `loc_svy21` and the footprint, trigram index on the normalised name; a trigger refuses any update | the observations of section 4 |
 | `poi_match` | PK `(obs_a, obs_b)` with `obs_a < obs_b` in `"C"` order; the two record ids, indexed; `decision`, at least one rule id, `rule_set_version`, `features`, `decided_by` (`rules` or `owner-override`) | pair decisions, rejected ones included |
 | `poi_entity`, `poi_entity_member`, `poi_entity_alias`, `poi_rule_set` | PK `entity_id`; member rows link entities to observations; alias rows map old ids to new; rule sets record their hash, and exactly one rule set is marked active: the one whose resolution output is in `poi_entity` | the entities of section 8, id history, rule-set versions |
 | view `poi_serving_v1` | operational or unknown-lifecycle entities none of whose observations is in a non-accepted publication | what the nearby query reads |
@@ -162,7 +162,7 @@ Purpose: turn agent proposals into evidence the project can trust, and stop anyo
 
 ## Testing
 
-Vitest suites for normalisation, the decider (one test per rule, precedence, tiers, intra-source policy), identifiers (hash vectors, alias rows, the 100-shuffle digest), the adapters (allow-lists with no personal data, gates, zero padding, status mapping, tiny typed fixtures) and the fixture guard; read-only SQL verifiers on a disposable Neon branch for candidate generation against its oracle and for quarantine and atomic promotion; the nearby route and Worker gate suites for flag-off byte-identity and the new block. Mutants that must fail: a generator that clusters before projecting, `minpoints > 1`, `ST_SetSRID(..., 3414)` instead of `ST_Transform`, trigram-only acceptance, the farthest exit per station, a dropped status gate.
+Vitest suites for normalisation, the decider (one test per rule, precedence, tiers, intra-source policy), identifiers (hash vectors, alias rows, the 100-shuffle digest), the adapters (allow-lists with no personal data, gates, zero padding, status mapping, tiny typed fixtures) and the fixture guard; SQL verifiers, run in CI on an in-process PostgreSQL with PostGIS (and on a disposable Neon branch where a task needs the real corpus), for the schema constraints, the coordinate-system contract, candidate generation against its oracle, and quarantine and atomic promotion; the nearby route and Worker gate suites for flag-off byte-identity and the new block. Mutants that must fail: a generator that clusters before projecting, `minpoints > 1`, `ST_SetSRID(..., 3414)` instead of `ST_Transform`, trigram-only acceptance, the farthest exit per station, a dropped status gate.
 
 ## Risks and trade-offs
 

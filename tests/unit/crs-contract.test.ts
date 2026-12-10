@@ -2,103 +2,12 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import { NEARBY_SPATIAL_SQL, queryNearbyPlaces } from "../../worker/nearby-spatial-query";
+import { crsViolations, geographyColumns, svy21Columns } from "../helpers/crsSqlScanner";
 
 /**
  * Static guard for the coordinate-system contract (.kiro/specs/geospatial-programme, R1). It reads SQL text, so it is
  * cheap enough for CI, which has no PostGIS. `sql/neon/verify_crs_contract.sql` is the executable counterpart.
  */
-
-/** Argument lists (top-level, parenthesis-balanced) of every call to `fn` in `sql`. */
-function callsOf(sql: string, fn: string): string[][] {
-  const calls: string[][] = [];
-  const opening = new RegExp(`\\b${fn}\\s*\\(`, "gi");
-  for (let match = opening.exec(sql); match; match = opening.exec(sql)) {
-    const args: string[] = [];
-    let depth = 1;
-    let start = match.index + match[0].length;
-    for (let i = start; i < sql.length && depth > 0; i++) {
-      const c = sql[i];
-      if (c === "(") depth++;
-      else if (c === ")") {
-        depth--;
-        if (depth === 0) args.push(sql.slice(start, i).trim());
-      } else if (c === "," && depth === 1) {
-        args.push(sql.slice(start, i).trim());
-        start = i + 1;
-      }
-    }
-    calls.push(args);
-  }
-  return calls;
-}
-
-const LONGITUDE = /(^|[^a-z])(lng|lon|longitude)([^a-z]|$)|^\$2\b/i;
-const LATITUDE = /(^|[^a-z])(lat|latitude)([^a-z]|$)|^\$1\b/i;
-/** The only spatial reference systems the contract allows a conversion to. */
-const ALLOWED_TRANSFORM_TARGETS = new Set(["3414", "4326"]);
-
-const IDENTIFIER = "[a-z_][a-z0-9_]*";
-
-/** Column names declared with a geography type, as in `location geography(Point,4326)`. */
-function geographyColumns(ddl: string): Set<string> {
-  const declaration = new RegExp(`\\b(${IDENTIFIER})\\s+geography\\s*\\(`, "gi");
-  return new Set([...ddl.matchAll(declaration)].map((match) => match[1].toLowerCase()));
-}
-
-/** Names a statement gives to an expression it casts to geography, as in `...::geography AS point`. */
-function geographyAliases(sql: string): Set<string> {
-  const alias = new RegExp(`::\\s*geography\\s+AS\\s+(${IDENTIFIER})\\b`, "gi");
-  return new Set([...sql.matchAll(alias)].map((match) => match[1].toLowerCase()));
-}
-
-/**
- * True only when the operand is provably geography: its last cast is `::geography`, or it is a bare (optionally
- * qualified) name that a declaration types as geography. A name that merely contains "location", or a geography
- * column cast to geometry, is not.
- */
-function isGeographyOperand(operand: string, geographyNames: ReadonlySet<string>): boolean {
-  if (/::\s*geography$/i.test(operand)) return true;
-  const bare = new RegExp(`^(?:${IDENTIFIER}\\.)?(${IDENTIFIER})$`, "i").exec(operand);
-  return bare !== null && geographyNames.has(bare[1].toLowerCase());
-}
-
-/**
- * Every way the text of a SQL statement can break the contract. Empty means it does not. `declaredGeography` holds
- * the column names the schema declares as geography; names the statement itself casts to geography are added.
- */
-function crsViolations(sql: string, declaredGeography: ReadonlySet<string> = new Set()): string[] {
-  const found: string[] = [];
-  const geographyNames = new Set([...declaredGeography, ...geographyAliases(sql)]);
-  for (const args of callsOf(sql, "ST_SetSRID")) {
-    if (args.length !== 2 || !/^ST_MakePoint\s*\(/i.test(args[0]) || args[1] !== "4326")
-      found.push(
-        `ST_SetSRID is a label: only ST_SetSRID(ST_MakePoint(lng, lat), 4326) is allowed, found ST_SetSRID(${args.join(", ")})`,
-      );
-  }
-  for (const args of callsOf(sql, "ST_MakePoint")) {
-    if (args.length !== 2 || !LONGITUDE.test(args[0]) || !LATITUDE.test(args[1]))
-      found.push(
-        `ST_MakePoint takes (longitude, latitude), found ST_MakePoint(${args.join(", ")})`,
-      );
-  }
-  for (const args of callsOf(sql, "ST_Transform")) {
-    if (args.length !== 2 || !ALLOWED_TRANSFORM_TARGETS.has(args[1]))
-      found.push(
-        `ST_Transform may target only EPSG:3414 or 4326, found ST_Transform(${args.join(", ")})`,
-      );
-  }
-  for (const fn of ["ST_DWithin", "ST_Distance"]) {
-    for (const args of callsOf(sql, fn)) {
-      const operands = args.slice(0, 2);
-      if (
-        operands.length !== 2 ||
-        !operands.every((operand) => isGeographyOperand(operand, geographyNames))
-      )
-        found.push(`${fn} must compare geography (metres), found ${fn}(${args.join(", ")})`);
-    }
-  }
-  return found;
-}
 
 /**
  * PostGIS in any spelling PostgreSQL accepts: a function call in either case, a cast to a spatial type, or the
@@ -107,6 +16,8 @@ function crsViolations(sql: string, declaredGeography: ReadonlySet<string> = new
 const POSTGIS_SYNTAX = /\bST_[a-z0-9_]+\s*\(|::\s*geo(?:graphy|metry)\b|<->/i;
 /** The one runtime or build module that may hold PostGIS. */
 const POSTGIS_MODULE = "worker/nearby-spatial-query.ts";
+/** Verifiers that hold the forbidden forms as the mistakes they prove are refused. */
+const CONTRACT_VERIFIERS = ["verify_crs_contract.sql", "verify_poi_crs.sql"];
 const SOURCE_ROOTS = ["functions", "scripts", "shared", "src", "worker"];
 
 const repoRoot = process.cwd();
@@ -118,22 +29,28 @@ const walk = (dir: string): string[] =>
 
 describe("coordinate-system contract (static)", () => {
   const sqlFiles = walk(join(repoRoot, "sql/neon")).filter((f) => f.endsWith(".sql"));
+  const migrations = sqlFiles.filter((f) => /\/\d{3}_[^/]+\.sql$/.test(f));
   const declaredGeography = geographyColumns(
     readFileSync(join(repoRoot, "sql/neon/001_postgis_nearby.sql"), "utf8"),
+  );
+  /** Columns a numbered migration types as SVY21 geometry: the only bare names planar functions may read. */
+  const declaredSvy21 = new Set(
+    migrations.flatMap((f) => [...svy21Columns(readFileSync(f, "utf8"))]),
   );
 
   it("holds for the migration, the verifiers and the shipped nearby query", () => {
     const subjects: [string, string][] = [
       ...sqlFiles
-        // The contract verifier demonstrates the forbidden forms on purpose.
-        .filter((f) => !f.endsWith("verify_crs_contract.sql"))
+        // The two contract verifiers demonstrate the forbidden forms on purpose.
+        .filter((f) => !CONTRACT_VERIFIERS.some((name) => f.endsWith(name)))
         .map((f): [string, string] => [relative(repoRoot, f), readFileSync(f, "utf8")]),
       ["worker/nearby-spatial-query.ts (NEARBY_SPATIAL_SQL)", NEARBY_SPATIAL_SQL],
     ];
     expect(subjects.length).toBeGreaterThan(3);
     expect([...declaredGeography]).toEqual(["location"]);
+    expect([...declaredSvy21].sort()).toEqual(["footprint_svy21", "loc_svy21"]);
     for (const [name, sql] of subjects)
-      expect(crsViolations(sql, declaredGeography), name).toEqual([]);
+      expect(crsViolations(sql, declaredGeography, declaredSvy21), name).toEqual([]);
   });
 
   it("finds PostGIS only in the migration scripts and the Worker's spatial query", () => {
@@ -242,8 +159,43 @@ describe("coordinate-system contract (static)", () => {
         "SELECT 1 WHERE ST_DWithin(p.location, c.point, 500)",
         "must compare geography",
       ],
+      [
+        "a planar distance on a geometry column that is not typed 3414",
+        "SELECT 1 WHERE ST_DWithin(a.geom, b.loc_svy21, 400)",
+        "or two SVY21 geometries",
+      ],
+      [
+        "a geodesic operand mixed with a planar one",
+        "SELECT ST_Distance(p.location, o.loc_svy21)",
+        "or two SVY21 geometries",
+      ],
+      [
+        "DBSCAN on a geography column (eps would be degrees after the implicit cast)",
+        "SELECT ST_ClusterDBSCAN(o.location::geometry, 400, 1) OVER ()",
+        "ST_ClusterDBSCAN is planar",
+      ],
+      [
+        "DBSCAN on a point that was relabelled instead of transformed",
+        "SELECT ST_ClusterDBSCAN(ST_Transform(o.g, 4326), 400, 1) OVER ()",
+        "ST_ClusterDBSCAN is planar",
+      ],
+      ["an area in square degrees", "SELECT ST_Area(o.footprint)", "ST_Area must measure"],
     ])("%s", (_name, sql, message) => {
-      expect(crsViolations(sql, new Set(["location"])).join("\n")).toContain(message);
+      expect(
+        crsViolations(sql, new Set(["location"]), new Set(["loc_svy21", "footprint_svy21"])).join(
+          "\n",
+        ),
+      ).toContain(message);
+    });
+
+    it("accepts planar work on SVY21 geometry: typed columns, ST_Transform(..., 3414) and the guard", () => {
+      expect(
+        crsViolations(
+          "SELECT ST_ClusterDBSCAN(o.loc_svy21, 400, 1) OVER (), ST_Area(o.footprint_svy21), ST_DWithin(a.loc_svy21, ST_Transform(b.g, 3414), 400), ST_Distance(public.poi_assert_svy21(a.g), poi_assert_svy21(b.g))",
+          new Set(["location"]),
+          new Set(["loc_svy21", "footprint_svy21"]),
+        ),
+      ).toEqual([]);
     });
 
     it("accepts the forms the contract allows", () => {
