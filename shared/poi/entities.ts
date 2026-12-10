@@ -6,6 +6,7 @@ import {
   type PoiRuleSet,
   type PoiSourceRegistryEntry,
   type PositionMethod,
+  ruleSetVersion,
 } from "./decide";
 import { entityId } from "./ids";
 import type { PoiKind } from "./kinds";
@@ -95,7 +96,11 @@ export type EntityBuild = {
 export type EntityBuildInput = {
   /** One observation per record: the included observations of the accepted publications. */
   readonly observations: readonly EntityObservation[];
-  /** Every pair decision between those records, cross-source and intra-source. */
+  /**
+   * Every pair decision between those records, cross-source and intra-source. Each must carry the version of the
+   * rule set given to `buildEntities` (R7.5). The one exception is a `rejected` pair, which is stored so that it is
+   * not proposed again (R7.4) and so may carry the version it was decided under; it can only keep records apart.
+   */
   readonly decisions: readonly PairDecision[];
   /** Geodesic (ellipsoidal) distance in metres. The caller supplies it; this module holds no geometry code. */
   readonly geodesicMetres: (a: PoiPosition, b: PoiPosition) => number;
@@ -171,9 +176,15 @@ export function buildEntities(input: EntityBuildInput, ruleSet: PoiRuleSet): Ent
   const ambiguousPartners = new Map<string, Set<string>>();
   const pairFlags = new Map<string, Set<string>>();
   const seenPairs = new Set<string>();
+  const version = ruleSetVersion(ruleSet);
   for (const decision of input.decisions) {
     const a = observationOf(decision.a);
     const b = observationOf(decision.b);
+    if (decision.ruleSetVersion !== version && decision.class !== "rejected") {
+      throw new Error(
+        `pair ${decision.a}, ${decision.b} was decided as ${decision.class} under another rule set (R7.5)`,
+      );
+    }
     if (compareBytes(decision.a, decision.b) >= 0) {
       throw new Error(`decision ${decision.a}, ${decision.b} is not in record-id order`);
     }
@@ -256,6 +267,15 @@ export function buildEntities(input: EntityBuildInput, ruleSet: PoiRuleSet): Ent
     edgesInside.push(edge);
   }
 
+  // The accepted edges of each entity, by the root its group has after every join.
+  const edgesOfRoot = new Map<string, PairDecision[]>();
+  for (const edge of edgesInside) {
+    const root = groups.find(edge.a);
+    const bucket = edgesOfRoot.get(root) ?? [];
+    bucket.push(edge);
+    edgesOfRoot.set(root, bucket);
+  }
+
   for (const refused of refusedEdges) {
     addTo(ambiguousPartners, refused.a, refused.b);
     addTo(ambiguousPartners, refused.b, refused.a);
@@ -274,12 +294,14 @@ export function buildEntities(input: EntityBuildInput, ruleSet: PoiRuleSet): Ent
     return entityId(anchor);
   };
 
-  const admittedGroupsOfKind = (kind: PoiKind) =>
-    new Set(
-      ruleSet.sources
-        .filter((source) => source.admissionStatus === "admitted" && source.kinds.includes(kind))
-        .map((source) => source.independenceGroup),
-    );
+  // R7.6 asks about a second admitted source, not a second independence group.
+  const admittedSourcesOfKind = new Map<PoiKind, number>();
+  for (const source of ruleSet.sources) {
+    if (source.admissionStatus !== "admitted") continue;
+    for (const kind of source.kinds) {
+      admittedSourcesOfKind.set(kind, (admittedSourcesOfKind.get(kind) ?? 0) + 1);
+    }
+  }
   const methodRank = (record: string) =>
     ruleSet.positionMethodRank.indexOf(observationOf(record).positionMethod);
 
@@ -293,7 +315,7 @@ export function buildEntities(input: EntityBuildInput, ruleSet: PoiRuleSet): Ent
     const ambiguous = members.some(
       (record) => ambiguousPartners.has(record) || refusedRecords.has(record),
     );
-    const inside = edgesInside.filter((edge) => groups.find(edge.a) === root);
+    const inside = edgesOfRoot.get(root) ?? [];
     const edgeClasses = new Set(inside.map((edge) => edge.class));
     const resolutionClass: ResolutionClass = ambiguous
       ? "ambiguous"
@@ -306,7 +328,7 @@ export function buildEntities(input: EntityBuildInput, ruleSet: PoiRuleSet): Ent
     const corroborationScope: CorroborationScope =
       independentGroups.size > 1
         ? "multi-source"
-        : admittedGroupsOfKind(kind).size > 1
+        : (admittedSourcesOfKind.get(kind) ?? 0) > 1
           ? "single-source-uncorroborated"
           : "single-source-by-design";
 

@@ -12,6 +12,7 @@ import {
   type PairDecision,
   type PairDecisionClass,
   type PoiRuleSet,
+  type PoiSourceRegistryEntry,
 } from "../../shared/poi/decide";
 import {
   buildEntities,
@@ -198,6 +199,118 @@ function checkAmbiguousSingles(build: Build): void {
   expect(entityAlone.resolutionClass).toBe("unmatched");
   expect(entityAlone.ruleIds).toEqual([ENTITY_RULES.unmatched]);
   expect(entityAlone.ambiguousWith).toEqual([]);
+}
+
+type ScopedBuild = (ruleSet: PoiRuleSet, observations: readonly EntityObservation[]) => EntityBuild;
+
+function testSource(
+  sourceId: string,
+  independenceGroup: string,
+  kind: PoiKind,
+  admissionStatus: PoiSourceRegistryEntry["admissionStatus"] = "admitted",
+): PoiSourceRegistryEntry {
+  return { sourceId, independenceGroup, anchorRank: 10, admissionStatus, kinds: [kind] };
+}
+
+/**
+ * R7.6: the scope says whether a second admitted source covers the kind. Two admitted sources in one independence
+ * group can never corroborate each other, but the kind is still not single-source by design.
+ */
+function checkScopeCountsSources(build: ScopedBuild): void {
+  const ruleSet = buildRuleSet({
+    sources: [
+      testSource("chain-file-a", "one-publisher", "supermarket"),
+      testSource("chain-file-b", "one-publisher", "supermarket"),
+      testSource("parks-file", "parks", "park"),
+      testSource("parks-candidate", "other", "park", "candidate"),
+    ],
+    aliasDictionaries: TEST_ALIAS_DICTIONARIES,
+  });
+  const supermarket = observation("chain-file-a", "supermarket", "s1");
+  const park = observation("parks-file", "park", "p1");
+  const result = build(ruleSet, [supermarket, park]);
+  expect(entityOf(result, supermarket)).toMatchObject({
+    resolutionClass: "unmatched",
+    corroborationScope: "single-source-uncorroborated",
+  });
+  // A source that is not admitted is not a second source.
+  expect(entityOf(result, park).corroborationScope).toBe("single-source-by-design");
+}
+
+const STALE_VERSION = "0".repeat(64);
+
+/**
+ * R7.5: a class decided under another rule set never reaches an entity. R7.4: a stored rejection is the one
+ * decision that may be older than the rule set, and it still keeps its records apart.
+ */
+function checkStaleDecisions(build: Build): void {
+  const x = hawker(NEA, "x");
+  const y = hawker(SECOND, "y");
+  const z = hawker(THIRD, "z");
+  const stale = (candidate: PairDecision): PairDecision => ({
+    ...candidate,
+    ruleSetVersion: STALE_VERSION,
+  });
+  for (const [outcome, ruleId] of [
+    ["verified", "R-VER-NAME-GEO"],
+    ["rule-supported", "R-RS-NEAR-GEO"],
+    ["ambiguous", "R-AMB-GEO-ONLY"],
+  ] as const) {
+    expect(() => build([x, y], [stale(decision(x, y, outcome, ruleId))]), outcome).toThrow(
+      /another rule set/,
+    );
+  }
+  const first = hawker(NEA, "first");
+  const second = hawker(NEA, "second");
+  expect(() =>
+    build([first, second], [stale(decision(first, second, "collapse", "R-COLLAPSE-FOOTPRINT"))]),
+  ).toThrow(/another rule set/);
+
+  const retained = build(
+    [x, y, z],
+    [
+      decision(x, y, "verified", "R-VER-NAME-GEO"),
+      decision(y, z, "verified", "R-VER-NAME-GEO"),
+      stale(decision(x, z, "rejected", "R-REJ-NAME-FAR")),
+    ],
+  );
+  expect(retained.entities).toHaveLength(2);
+  expect(retained.refusedEdges).toHaveLength(1);
+}
+
+/** One build with four entities of different classes: each has the class and the rules of its own edges only. */
+function checkEdgesStayInTheirEntity(build: Build): void {
+  const [a1, a2] = [hawker(NEA, "a"), hawker(SECOND, "a")];
+  const [b1, b2, b3] = [hawker(NEA, "b"), hawker(SECOND, "b"), hawker(THIRD, "b")];
+  const [c1, c2] = [hawker(NEA, "c1"), hawker(NEA, "c2")];
+  const lone = hawker(THIRD, "lone");
+  const result = build(
+    [lone, c2, b3, a2, c1, b1, a1, b2],
+    [
+      decision(b2, b3, "verified", "R-VER-KEY-NAME"),
+      decision(c1, c2, "collapse", "R-COLLAPSE-FOOTPRINT"),
+      decision(a1, a2, "verified", "R-VER-NAME-GEO"),
+      decision(b1, b2, "rule-supported", "R-RS-ALIAS-GEO"),
+      decision(b1, b3, "rule-supported", "R-RS-NEAR-GEO"),
+    ],
+  );
+  expect(result.entities).toHaveLength(4);
+  expect(entityOf(result, a1)).toMatchObject({
+    resolutionClass: "verified",
+    ruleIds: ["R-VER-NAME-GEO"],
+  });
+  expect(entityOf(result, b1)).toMatchObject({
+    resolutionClass: "rule-supported",
+    ruleIds: ["R-RS-ALIAS-GEO", "R-RS-NEAR-GEO", "R-VER-KEY-NAME"],
+  });
+  expect(entityOf(result, c1)).toMatchObject({
+    resolutionClass: "unmatched",
+    ruleIds: ["R-COLLAPSE-FOOTPRINT", "R-UNM-NO-CANDIDATE"],
+  });
+  expect(entityOf(result, lone)).toMatchObject({
+    resolutionClass: "unmatched",
+    ruleIds: ["R-UNM-NO-CANDIDATE"],
+  });
 }
 
 type Resolution = { build: Build; aliases: typeof entityAliasRows };
@@ -583,6 +696,71 @@ describe("buildEntities", () => {
     });
     expect(entityOf(result, hawkerCentre).corroborationScope).toBe("single-source-uncorroborated");
     expect(entityOf(result, park).caveats).toContain("SINGLE_SOURCE");
+  });
+
+  it("counts admitted sources, not independence groups, for the single-source scope", () => {
+    checkScopeCountsSources((ruleSet, observations) =>
+      buildEntities({ observations, decisions: [], geodesicMetres: testDistance }, ruleSet),
+    );
+  });
+
+  it("refuses a scope that counts independence groups", () => {
+    // The mutant: by design unless a second independence group covers the kind.
+    const byGroups: ScopedBuild = (ruleSet, observations) => {
+      const result = buildEntities(
+        { observations, decisions: [], geodesicMetres: testDistance },
+        ruleSet,
+      );
+      const groupsOf = (kind: PoiKind) =>
+        new Set(
+          ruleSet.sources
+            .filter((source) => source.kinds.includes(kind))
+            .map((source) => source.independenceGroup),
+        ).size;
+      return {
+        ...result,
+        entities: result.entities.map((entity) => ({
+          ...entity,
+          corroborationScope:
+            groupsOf(entity.kind) > 1 ? "single-source-uncorroborated" : "single-source-by-design",
+        })),
+      };
+    };
+    expect(() => checkScopeCountsSources(byGroups)).toThrow();
+  });
+
+  it("refuses a decision made under another rule set, except a retained rejection", () => {
+    checkStaleDecisions(real);
+  });
+
+  it("refuses a builder that ignores the rule-set version of a decision", () => {
+    const current = ruleSetVersion(TEST_RULE_SET);
+    const ignoresVersion: Build = (observations, decisions) =>
+      real(
+        observations,
+        decisions.map((candidate) => ({ ...candidate, ruleSetVersion: current })),
+      );
+    expect(() => checkStaleDecisions(ignoresVersion)).toThrow();
+  });
+
+  it("gives each entity its own edges when one build holds several entities", () => {
+    checkEdgesStayInTheirEntity(real);
+  });
+
+  it("refuses a builder that reads every entity's edges from one bucket", () => {
+    const oneBucket: Build = (observations, decisions) => {
+      const result = real(observations, decisions);
+      const [first] = result.entities;
+      return {
+        ...result,
+        entities: result.entities.map((entity) => ({
+          ...entity,
+          resolutionClass: first.resolutionClass,
+          ruleIds: first.ruleIds,
+        })),
+      };
+    };
+    expect(() => checkEdgesStayInTheirEntity(oneBucket)).toThrow();
   });
 
   it("takes anchor and name by anchor rank, and position by position method", () => {

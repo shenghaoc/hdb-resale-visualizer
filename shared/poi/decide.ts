@@ -343,9 +343,16 @@ export function buildRuleSet(inputs: PoiRuleSetInputs): PoiRuleSet {
   };
 }
 
+/** One hash per rule-set object. A rule set is immutable: a changed rule set is a new object. */
+const versionOfRuleSet = new WeakMap<PoiRuleSet, string>();
+
 /** `rule_set_version`: the SHA-256 of the whole document, so a change to any input changes it (R7.5). */
 export function ruleSetVersion(ruleSet: PoiRuleSet): string {
-  return sha256Hex(canonicalJson(ruleSet));
+  const known = versionOfRuleSet.get(ruleSet);
+  if (known !== undefined) return known;
+  const version = sha256Hex(canonicalJson(ruleSet));
+  versionOfRuleSet.set(ruleSet, version);
+  return version;
 }
 
 // ── Features ────────────────────────────────────────────────────────────────────────────────────────────────────
