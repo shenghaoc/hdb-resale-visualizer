@@ -1,5 +1,6 @@
 -- Run only on a disposable Neon branch after sql/neon/001_postgis_nearby.sql.
 -- All deliberate source writes roll back; a passing run leaves the branch unchanged.
+-- CI runs it on an in-process PostgreSQL with PostGIS (tests/unit/postgis-fork-verifiers.test.ts).
 BEGIN;
 DO $verify$
 DECLARE

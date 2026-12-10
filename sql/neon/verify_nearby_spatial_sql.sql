@@ -137,7 +137,8 @@ BEGIN
   END IF;
 
   -- Grounded case: the shipped query, not a restatement of it.
-  SELECT round(lat::numeric,4)::float8, round(lng::numeric,4)::float8 INTO STRICT g_lat, g_lng
+  SELECT floor(lat * 10000::float8 + 0.5) / 10000::float8, floor(lng * 10000::float8 + 0.5) / 10000::float8
+  INTO STRICT g_lat, g_lng
   FROM public.block_locations WHERE address_key = 'central-area-535-upp-cross-st';
   WITH me AS (SELECT ST_SetSRID(ST_MakePoint(g_lng,g_lat),4326)::geography AS g),
   within_r AS (
@@ -177,7 +178,8 @@ BEGIN
                  ('tuas',1.30,103.63),('changi',1.36,103.99),('ubin',1.40,103.96),
                  ('city',1.2846,103.8462),('bukit-timah',1.35,103.78)) AS v(tag,lat,lng)
     UNION ALL
-    SELECT 'block', address_key, round(lat::numeric,4)::float8, round(lng::numeric,4)::float8,
+    SELECT 'block', address_key,
+           floor(lat * 10000::float8 + 0.5) / 10000::float8, floor(lng * 10000::float8 + 0.5) / 10000::float8,
            ARRAY[250,1000,1500,2500], false
     FROM (SELECT * FROM public.block_locations ORDER BY md5(address_key) LIMIT v_block_sample) AS s
     UNION ALL
