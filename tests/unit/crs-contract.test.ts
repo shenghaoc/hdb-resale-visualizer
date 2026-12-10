@@ -105,6 +105,13 @@ function crsViolations(sql: string, declaredGeography: ReadonlySet<string> = new
  * nearest-neighbour operator.
  */
 const POSTGIS_SYNTAX = /\bST_[a-z0-9_]+\s*\(|::\s*geo(?:graphy|metry)\b|<->/i;
+/** PostGIS without the operator, which pg_trgm also uses for the distance between two texts. */
+const POSTGIS_CALL_OR_CAST = /\bST_[a-z0-9_]+\s*\(|::\s*geo(?:graphy|metry)\b/i;
+/**
+ * The one module that may hold `<->` on text (the address search experiment's trigram statements). It is still
+ * scanned for every other PostGIS spelling.
+ */
+const TRIGRAM_DISTANCE_MODULE = "scripts/experiments/address-search/method.ts";
 /** The one runtime or build module that may hold PostGIS. */
 const POSTGIS_MODULE = "worker/nearby-spatial-query.ts";
 const SOURCE_ROOTS = ["functions", "scripts", "shared", "src", "worker"];
@@ -144,8 +151,13 @@ describe("coordinate-system contract (static)", () => {
           !/\.(test|spec)\./.test(f) &&
           !f.includes("__tests__"),
       )
-      .filter((f) => POSTGIS_SYNTAX.test(readFileSync(f, "utf8")))
-      .map((f) => relative(repoRoot, f));
+      .map((f) => relative(repoRoot, f))
+      .filter((f) =>
+        (f === TRIGRAM_DISTANCE_MODULE ? POSTGIS_CALL_OR_CAST : POSTGIS_SYNTAX).test(
+          readFileSync(join(repoRoot, f), "utf8"),
+        ),
+      );
+    expect(readFileSync(join(repoRoot, TRIGRAM_DISTANCE_MODULE), "utf8")).toContain("<->");
     // Exactly one: the rest of the Worker is scanned too, and the scan is shown to find the module it allows.
     expect(withPostgis).toEqual([POSTGIS_MODULE]);
   });
@@ -159,6 +171,12 @@ describe("coordinate-system contract (static)", () => {
     ["the nearest-neighbour operator", "ORDER BY a.location <-> b.location"],
   ])("recognises %s as PostGIS", (_name, text) => {
     expect(POSTGIS_SYNTAX.test(text)).toBe(true);
+  });
+
+  it("still recognises a PostGIS call or cast where the text operator is allowed", () => {
+    expect(POSTGIS_CALL_OR_CAST.test("ORDER BY address <-> 'query'")).toBe(false);
+    expect(POSTGIS_CALL_OR_CAST.test("SELECT ST_Distance(a, b)")).toBe(true);
+    expect(POSTGIS_CALL_OR_CAST.test("SELECT value :: geometry")).toBe(true);
   });
 
   it("does not take ordinary code for PostGIS", () => {

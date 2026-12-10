@@ -36,6 +36,7 @@
     "test:e2e:reuse": "E2E_REUSE_SERVER=1 playwright test",
     "sync-data": "tsx scripts/sync-data.ts",
     "sync-data:neon": "tsx scripts/sync-neon.ts",
+    "experiment:address-search": "tsx scripts/experiments/address-search-trigram.ts",
     "prepare": "vp config"
   },
   "dependencies": {
