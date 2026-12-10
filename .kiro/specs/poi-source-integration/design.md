@@ -81,7 +81,7 @@ The contract (WGS84 longitude then latitude, geodesic on `geography` for anythin
 
 ### 6. Candidate generation
 
-Blocking is spatial in SVY21 metres with a per-kind radius (stations 500 m, outlines 300 m, exits 100 m, hawker centres 400 m, parks 800 m or footprint containment); registers without coordinates (schools, supermarkets) block on the zero-padded postal code and a name-token index, and on geometry (600 m, 400 m) only when both sides have it. `ST_ClusterDBSCAN` with `minpoints := 1` only partitions candidates into order-independent connected components and never decides that two observations are one place. A group over the size cap (default 200) stops the run and is reported, not truncated, and the generator's pair set must equal a brute-force oracle's for every kind under shuffled input orders.
+Blocking is spatial in SVY21 metres with a per-kind radius (stations 500 m, station outlines 300 m, exits 100 m, hawker centres 400 m, parks 800 m, park outlines 300 m; a point inside a footprint counts as 0 m); registers without coordinates (schools, supermarkets) block on the zero-padded postal code and a name-token index, and on geometry (600 m, 400 m) only when both sides have it. `ST_ClusterDBSCAN` with `minpoints := 1` only partitions candidates into order-independent connected components and never decides that two observations are one place. A group over the size cap (default 200) stops the run and is reported, not truncated, and the generator's pair set must equal a brute-force oracle's for every kind under shuffled input orders.
 
 ### 7. Name normalisation and similarity
 
