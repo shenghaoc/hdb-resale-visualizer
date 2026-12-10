@@ -1,4 +1,6 @@
--- Run only on a disposable Neon branch after 001_postgis_nearby.sql.
+-- Run only on a disposable Neon branch after 001_postgis_nearby.sql, never on a serving branch.
+-- CI runs it on an in-process PostgreSQL with PostGIS (tests/unit/postgis-fork-verifiers.test.ts).
+-- The stations document needs at least two features.
 -- Deliberate invalid updates are caught by subtransactions and must leave
 -- the authoritative source and derived POI table unchanged.
 DO $verify$

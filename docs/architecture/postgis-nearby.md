@@ -28,7 +28,7 @@ The first migration is intentionally **fail-closed** for a complete MRT GeoJSON 
 
 An MRT UPDATE that does not change the GeoJSON has no derived POI writes. A genuine change rebuilds only the affected station/exit kind. No changed-MRT publisher cost or WAL envelope has been proven yet.
 
-The migration's source-failure test is `sql/neon/verify_mrt_failclosed.sql` (sandbox-only). It verifies expected SQL errors, unchanged source/POI digests and no-op avoidance.
+The migration's source-failure test is `sql/neon/verify_mrt_failclosed.sql`. It verifies expected SQL errors, unchanged source/POI digests and no-op avoidance. `sql/neon/verify_block_location_scope.sql` verifies that a block update without a coordinate change writes no location row, that a coordinate change and a delete reach it, and that its own writes roll back. Both write on purpose, so on Neon they run only on a disposable branch. CI runs both on an in-process PostgreSQL with PostGIS (`tests/unit/postgis-fork-verifiers.test.ts`), on a synthetic fixture of two blocks, two exits and two stations, and also runs each against migration 001 with one rule broken, which the verifier must refuse. `sql/neon/verify_nearby_spatial_sql.sql` is not run in CI: it needs the real corpus.
 
 ## Bounded nearby search and cache
 
