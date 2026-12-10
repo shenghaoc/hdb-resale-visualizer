@@ -139,8 +139,13 @@
 
 ## Phase 5 — Address search
 
-- [ ] **T5.1** Trigram search with exact re-ranking; compare any KNN shortcut with
-  the exact baseline and inspect plans.
+- [~] **T5.1** Trigram search with exact re-ranking; compare any KNN shortcut with
+  the exact baseline and inspect plans. Measured on a synthetic corpus only: 10,000
+  seeded, HDB-shaped addresses and generated queries, in in-process PostgreSQL
+  (PGlite) with pg_trgm. `vp run experiment:address-search` regenerates the report;
+  `tests/unit/address-search-experiment.test.ts` pins the method. The report is in
+  the description of the pull request that adds them. Not measured: the published
+  block list, queries users type, PostgreSQL on Neon.
   -> Disagreement reported; no change to the public contract without a spec.
 
 ## Phase D — Documentation reconciliation
