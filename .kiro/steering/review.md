@@ -43,8 +43,8 @@ This policy applies to **all review agents** (Claude, Gemini, Kiro, Codex). Plat
 
 **Architecture** (hard constraints — any violation blocks merge)
 
-- `fetch()` in `src/` or `functions/` targeting external domains (OneMap, data.gov.sg) — critical (those calls belong only in `scripts/sync-data.ts`)
-- Geocoding or MRT distance calculations in `src/` or `functions/` — critical (build-time only)
+- `fetch()` in `src/` or `functions/` targeting external domains (OneMap, data.gov.sg) — critical (those calls belong only in the build-time scripts under `scripts/`: `scripts/sync-data.ts` and the manual Neon publisher `scripts/sync-neon.ts`)
+- Geocoding or MRT distance calculations in `src/` or `functions/` — critical (build-time only). Two reviewed runtime straight-line distance paths exist and are not violations: the browser near-me filter (`shared/product/filtering.ts`) and the gated PostGIS read behind `GET /api/nearby-places` (`worker/nearby-spatial-query.ts`)
 - D1 schema changes in `migrations/*.sql` without matching updates to `scripts/lib/sync/store.ts`, `functions/_lib/d1.ts`, both public-read implementations (`worker/public-data-d1.ts`, `worker/public-data-neon.ts`) and their parity test, `shared/data-types.ts`, and `scripts/lib/schemas.ts`
 - `scripts/lib/schemas.ts` changed without matching update to the corresponding TypeScript types in `shared/data-types.ts` (or vice versa)
 - `bun.lock`, `yarn.lock`, or `package-lock.json` present — Node 24 + pnpm
@@ -61,7 +61,7 @@ The following structured format applies to the overall PR review summary comment
 
 ## Do Not Approve PRs That
 
-- Fetch data from external APIs (OneMap, data.gov.sg) at runtime — those calls belong in `scripts/sync-data.ts` only
+- Fetch data from external APIs (OneMap, data.gov.sg) at runtime — those calls belong only in the build-time scripts (`scripts/sync-data.ts`, `scripts/sync-neon.ts`)
 - Bypass D1 by hand-editing static data files or hosting JSON elsewhere
 - Modify `migrations/*.sql` files retroactively — add a new numbered migration instead
 - Break existing deployment assumptions or map attribution requirements

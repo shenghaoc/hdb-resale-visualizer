@@ -30,7 +30,7 @@ export type ApiRouteDefinition = {
   method?: string;
 };
 
-/** `method` defaults to GET. The shortlist sync path is the only POST handler. */
+/** `method` defaults to GET. Two routes are POST: comparable transactions and shortlist create. */
 export const apiRouteDefinitions: ApiRouteDefinition[] = [
   { id: "manifest", pattern: new URLPattern({ pathname: "/api/manifest{/}?" }) },
   { id: "block-summaries", pattern: new URLPattern({ pathname: "/api/block-summaries{/}?" }) },

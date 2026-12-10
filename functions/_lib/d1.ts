@@ -140,7 +140,7 @@ export { townFilenameToCanonical } from "../../shared/geo";
 
 /**
  * Extract a URL path parameter as a clean string.
- * Cloudflare Pages Functions may deliver params as `string | string[]`.
+ * The Pages-Functions-style handler type allows params as `string | string[]`.
  * Strips a trailing `.json` extension when present.
  */
 export function parseSlugParam(

@@ -145,9 +145,9 @@
 
 ## Phase D — Documentation reconciliation
 
-- [ ] **TD.1** Fix the seventeen documentation discrepancies listed as items 1 to 17
-  of the register in the description of #425, in one scoped pull request after #423
-  merges (it edits the same files).
+- [x] **TD.1** Fix the seventeen documentation discrepancies listed as items 1 to 17
+  of the register in the description of #425, in one scoped pull request (#423, which
+  edited the same files, merged first).
   -> Link and path check; a review against the code, line by line.
 
 - [ ] **TD.2** Document the data-licence attribution once the licence is read (the

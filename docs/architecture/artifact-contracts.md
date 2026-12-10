@@ -7,7 +7,9 @@ data.gov.sg / OneMap  →  scripts/sync-data.ts  →  Cloudflare D1  →  Worker
                                   (Node sync)             (DB)          (same-origin API)       (React)
 ```
 
-Automatic nightly refresh is **disabled**. `scripts/sync-data.ts` still writes remote D1 when a maintainer runs it, but there is no scheduled `refresh-data.yml` job. The production dataset stays at the last successful sync until someone runs `vp run sync-data` with Cloudflare and upstream credentials.
+The diagram shows the D1 path. Production public reads come from Neon, not D1: the committed `wrangler.jsonc` sets `PUBLIC_DATA_BACKEND` to `neon`, and D1 is the code fallback, the rollback target and the shortlist store (see [public-read backend](public-read-backend.md)). Neon holds the same set of public tables. The separate manual publisher `scripts/sync-neon.ts` writes them on the isolated benchmark branch only (see [the Neon refresh policy](../neon-monthly-refresh-policy.md)).
+
+Automatic nightly refresh is **disabled**. `scripts/sync-data.ts` still writes remote D1 when a maintainer runs it, but there is no scheduled `refresh-data.yml` job. The D1 dataset stays at the last successful sync until someone runs `vp run sync-data`. That run requires the three `CLOUDFLARE_*` variables; the upstream credentials are optional. It refreshes D1 only, so it does not change what the site serves while Neon is selected.
 
 ## Producer (build-time)
 
@@ -52,6 +54,8 @@ Listing Check POSTs to `/api/comparable-transactions` from `src/features/listing
 | GET    | `/api/mrt-exits`                | `mrt-exits.ts`                | GeoJSON FeatureCollection                                                             |
 | GET    | `/api/search`                   | `search.ts`                   | Filtered `BlockSummary[]` plus `truncated`, `limit` (2000), `cohortMetadataAvailable` |
 | GET    | `/api/suggest`                  | `suggest.ts`                  | `{ suggestions }` — ranked typeahead                                                  |
+| GET    | `/api/nearby-places`            | `nearby-places.ts`            | Gated PostGIS nearby search; `503` while `NEON_SPATIAL_ENABLED` is `"false"`          |
+| GET    | `/api/nearby-capabilities`      | none (`worker/index.ts`)      | `{ available }` from configuration; no database read                                  |
 | POST   | `/api/comparable-transactions`  | `comparable-transactions.ts`  | Listing comparable set; optional `?adjust=time`                                       |
 | POST   | `/api/shortlist`                | `shortlist/index.ts`          | Create or replace a cloud shortlist                                                   |
 | GET    | `/api/shortlist/{syncCode}`     | `shortlist/[syncCode].ts`     | `{ items }`; 404 for unknown **or** malformed codes                                   |
@@ -97,23 +101,23 @@ Selected-type refinements that need `flat_type_cohorts_json` return no rows when
 
 ## Worker-owned routes (not `functions/api/*`)
 
-| Path                                          | Behaviour                                                               |
-| --------------------------------------------- | ----------------------------------------------------------------------- |
-| `GET /robots.txt`                             | Allows `/` and points at `/sitemap.xml`                                 |
-| `GET /sitemap.xml`                            | Town + every block URL; paginates D1 past the 10k-row cap; cached       |
-| `GET /og/block/{addressKey}.png`              | Dynamic Open Graph image                                                |
-| `GET /og/compare/{townA}/{townB}.png`         | Town-compare Open Graph image                                           |
-| HTML with `town` / `selected` / `compareTown` | `HTMLRewriter` injects title, description, canonical, JSON-LD, og:image |
+| Path                                          | Behaviour                                                                               |
+| --------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `GET /robots.txt`                             | Allows `/` and points at `/sitemap.xml`                                                 |
+| `GET /sitemap.xml`                            | Town + every block URL, read from the selected backend (D1 in 10,000-row pages); cached |
+| `GET /og/block/{addressKey}.png`              | Dynamic Open Graph image                                                                |
+| `GET /og/compare/{townA}/{townB}.png`         | Town-compare Open Graph image                                                           |
+| HTML with `town` / `selected` / `compareTown` | `HTMLRewriter` injects title, description, canonical, JSON-LD, og:image                 |
 
 Static assets fall through to `dist/` with SPA `not_found_handling`.
 
 ## Rules
 
 1. The browser must only fetch same-origin `/api/*` routes served by the Worker. No `fetch()` to data.gov.sg or OneMap from `src/`.
-2. Geocoding and proximity metrics are computed in `scripts/` only and persisted to D1; the cache tables are upserted, never truncated.
+2. Geocoding, walking times and the stored proximity metrics (nearest MRT, amenity counts and distances) are computed in `scripts/` only and persisted; the cache tables are upserted, never truncated. Two runtime straight-line distance paths exist and store nothing: the browser's near-me filter (haversine, `shared/product/filtering.ts`) and the gated PostGIS query behind `GET /api/nearby-places` (see [PostGIS nearby](postgis-nearby.md)).
 3. Shared data structures must live in `shared/` and be imported by both `scripts/` and `src/`.
 4. D1 schema changes are forward-only: add a new file to `migrations/`, never edit a previously-applied migration.
-5. The only runtime D1 write path for user data is opt-in shortlist sync. Do not add other user-data writes. The disabled nearby route introduces no D1 budget table, write role or counter.
+5. The only runtime D1 write path for user data is opt-in shortlist sync. The Worker cron that purges stale shortlist rows is the one other runtime D1 write. Do not add other user-data writes. The disabled nearby route introduces no D1 budget table, write role or counter.
 
 ## Enforcement Checks
 

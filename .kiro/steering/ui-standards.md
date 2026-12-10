@@ -9,7 +9,7 @@
    - Use `FieldGroup`, `FieldSet`, and `FieldLegend` for semantic form structure.
 3. **Map Grounding**:
    - All proximity data (Schools, Hawkers) must be visually supported by 1km/2km radius circles on the map when a block is selected.
-   - OneMap GreyLite attribution must always be visible.
+   - OneMap attribution must always be visible.
 
 ## Components & Patterns
 - **Cards**: Use `Card` with `size="sm"` and `bg-muted/20` for metadata grouping.
