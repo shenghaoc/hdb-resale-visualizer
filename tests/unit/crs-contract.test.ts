@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
+import { POI_CANDIDATE_SQL } from "../../shared/poi/candidates";
 import { NEARBY_SPATIAL_SQL, queryNearbyPlaces } from "../../worker/nearby-spatial-query";
 import { callsOf, crsViolations, geographyColumns, svy21Columns } from "../helpers/crsSqlScanner";
 
@@ -14,8 +15,11 @@ import { callsOf, crsViolations, geographyColumns, svy21Columns } from "../helpe
  * nearest-neighbour operator.
  */
 const POSTGIS_SYNTAX = /\bST_[a-z0-9_]+\s*\(|::\s*geo(?:graphy|metry)\b|<->/i;
-/** The one runtime or build module that may hold PostGIS. */
-const POSTGIS_MODULE = "worker/nearby-spatial-query.ts";
+/**
+ * The modules that may hold PostGIS: the Worker's nearby query, and the build-time POI candidate statement, which
+ * runs on SVY21 geometry and is compared with its oracle by sql/neon/verify_poi_candidates.sql.
+ */
+const POSTGIS_MODULES = ["shared/poi/candidates.ts", "worker/nearby-spatial-query.ts"];
 /** Verifiers that hold the forbidden forms as the mistakes they prove are refused. */
 const CONTRACT_VERIFIERS = ["verify_crs_contract.sql", "verify_poi_crs.sql"];
 const SOURCE_ROOTS = ["functions", "scripts", "shared", "src", "worker"];
@@ -45,6 +49,7 @@ describe("coordinate-system contract (static)", () => {
         .filter((f) => !CONTRACT_VERIFIERS.some((name) => f.endsWith(name)))
         .map((f): [string, string] => [relative(repoRoot, f), readFileSync(f, "utf8")]),
       ["worker/nearby-spatial-query.ts (NEARBY_SPATIAL_SQL)", NEARBY_SPATIAL_SQL],
+      ["shared/poi/candidates.ts (POI_CANDIDATE_SQL)", POI_CANDIDATE_SQL],
     ];
     expect(subjects.length).toBeGreaterThan(3);
     expect([...declaredGeography]).toEqual(["location"]);
@@ -63,8 +68,8 @@ describe("coordinate-system contract (static)", () => {
       )
       .filter((f) => POSTGIS_SYNTAX.test(readFileSync(f, "utf8")))
       .map((f) => relative(repoRoot, f));
-    // Exactly one: the rest of the Worker is scanned too, and the scan is shown to find the module it allows.
-    expect(withPostgis).toEqual([POSTGIS_MODULE]);
+    // Exactly these: every other module is scanned too, and the scan is shown to find the modules it allows.
+    expect(withPostgis.sort()).toEqual(POSTGIS_MODULES);
   });
 
   it.each([

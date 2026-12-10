@@ -42,10 +42,10 @@
 
 ## Phase 4 - Candidate generation
 
-- [ ] **T4.1** Add the parameterised candidate query (DBSCAN partition with `minpoints = 1`, then `ST_DWithin` in SVY21, per-kind radii from one constants file) and the register blocking by postal code and name token.
-  -> The group-size guard stops a run on an oversized group and reports it. (R5.1, R5.2, R5.4)
-- [ ] **T4.2** Add `sql/neon/verify_poi_candidates.sql`: brute-force oracle, equality of pair sets for every kind, identical pair digests under at least six input orders, and the degrees-as-metres and `minpoints > 1` mutants that must fail.
-  -> On a disposable branch loaded with the samples the generator equals the oracle with 0 missing and 0 extra; mutants fail. (R5.3)
+- [x] **T4.1** Add the parameterised candidate query (DBSCAN partition with `minpoints = 1`, then `ST_DWithin` in SVY21, per-kind radii from one constants file) and the register blocking by postal code and name token.
+  -> The group-size guard stops a run on an oversized group and reports it. The statement is `POI_CANDIDATE_SQL` in `shared/poi/candidates.ts`; the radii and the cap come from `shared/poi/constants.ts`; a test holds its output on a synthetic fixture to pairs derived by hand. (R5.1, R5.2, R5.4)
+- [x] **T4.2** Add `sql/neon/verify_poi_candidates.sql`: brute-force oracle, equality of pair sets for every kind, identical pair digests under at least six input orders, and the degrees-as-metres and `minpoints > 1` mutants that must fail.
+  -> In CI (`tests/unit/poi-candidates.test.ts`) on a synthetic fixture the generator equals the oracle with 0 missing and 0 extra, and the verifier refuses the statement with one rule broken. It has not run on real observations: none is loaded before Phase 6. (R5.3)
 
 ## Phase 5 - Decision engine, identifiers, entities (pure TypeScript)
 

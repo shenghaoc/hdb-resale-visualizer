@@ -40,7 +40,7 @@ Terms: a **publication** is one fetched, hashed copy of a source; an **observati
 
 - **R5.1** WHEN candidates are generated THEN blocking SHALL be spatial in SVY21 metres with a per-kind block radius, and registers without coordinates SHALL be blocked by normalised postal code and name tokens.
 - **R5.2** WHEN DBSCAN is used THEN it SHALL be used only to partition observations into candidate groups, with `minpoints = 1` so that groups are connected components that do not depend on row order; cluster labels SHALL NOT be stored, and DBSCAN SHALL NOT decide whether two observations are the same place.
-- **R5.3** WHEN the generator runs on a disposable branch THEN its pair set SHALL equal the brute-force oracle's pair set (no index, no clustering) for every kind, and SHALL be identical under shuffled input orders.
+- **R5.3** WHEN the generator runs (in CI on a synthetic fixture, and on any branch that holds observations) THEN its pair set SHALL equal the brute-force oracle's pair set (no index, no clustering) for every kind, and SHALL be identical under shuffled input orders.
 - **R5.4** WHEN a candidate group exceeds the configured maximum size THEN the run SHALL stop and report the group; it SHALL NOT truncate it.
 
 ## R6 - Name normalisation and similarity
