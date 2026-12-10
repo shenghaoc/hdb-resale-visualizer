@@ -1,6 +1,6 @@
 # Design: POI Source Integration
 
-> Status: Proposed. This spec adds no code, migration or data. The source-by-source analysis (licences, coverage, quality and the admission recommendation) is in the evidence attached to PR #428, with its commands in the PR description, not in the repository. OpenStreetMap is excluded by the owner's decision of 2026-10-10. Section 10 is a key list, not DDL.
+> Status: In progress; `tasks.md` shows what is merged. No source is admitted and no data is loaded. The source-by-source analysis (licences, coverage, quality and the admission recommendation) is in the evidence attached to PR #428, with its commands in the PR description, not in the repository. OpenStreetMap is excluded by the owner's decision of 2026-10-10. Section 10 is a key list, not DDL.
 
 ## Problem
 
@@ -85,7 +85,21 @@ Blocking is spatial in SVY21 metres with a per-kind radius (stations 500 m, outl
 
 ### 7. Name normalisation and similarity
 
-`shared/poi/normalize.ts` is a pure, versioned, per-kind function: Unicode and case folding, punctuation, parenthetical aliases, address-style and station-code detection (no name channel for either), an abbreviation dictionary, and distinguishing words (hawker, park, MRT versus LRT, school level) kept as subtype features. A pair's name channel is `EXACT`, `ALIAS`, `NEAR_SPELL`, `NEAR_EXT`, `NEAR_SUBTYPE`, `DIFF` or `NA`; `pg_trgm` is only a candidate filter and a stored feature, never a reason to leave `ambiguous`. With only URA admitted, the LTA code registry resolves two of the seven code labels; the other five resolve by the weaker spatial-only rule and stay `rule-supported` with `CODE_NAMED_LABEL`. Vendoring Wikidata station codes as a reviewed alias dictionary would back six of them (an owner choice: a CC0 data file and a maintenance duty).
+`shared/poi/normalize.ts` is a pure, versioned, per-kind function: Unicode and case folding, punctuation, parenthetical aliases, address-style and station-code detection (no name channel for either), an abbreviation dictionary, and distinguishing words (hawker, park, MRT versus LRT, school level) kept as subtype features. A pair's name channel (`shared/poi/name-channel.ts`) is `EXACT`, `ALIAS`, `NEAR_SPELL`, `NEAR_EXT`, `NEAR_SUBTYPE`, `DIFF` or `NA`; `pg_trgm` is only a candidate filter and a stored feature, never a reason to leave `ambiguous`. With only URA admitted, the LTA code registry resolves two of the seven code labels; the other five resolve by the weaker spatial-only rule and stay `rule-supported` with `CODE_NAMED_LABEL`. Vendoring Wikidata station codes as a reviewed alias dictionary would back six of them (an owner choice: a CC0 data file and a maintenance duty).
+
+Normalisation folds the label (NFKD without diacritics, lower case, no apostrophes, `&` as `and`, other punctuation as a space). A placeholder (null, blank, `<Null>`, `na`) and a station-code label (`^[A-Z]{2}[0-9]{1,2}$` on the trimmed upper-case label, station and exit kinds only) have no name channel. Text in parentheses is an alias, unless it holds only subtype words (`(SECONDARY)`), which are subtypes of the label. A label with `Blk` and a number is address-style: the address has no name channel and an alias keeps its own. Abbreviations are expanded (`PK`, `PG`, `OS`, `FC`, `JLN`; `ST` is `saint` at the start of a label or after `CHIJ` and `street` elsewhere), stop words are removed, and subtype words move out of the core into the subtype set. The core key is the core without spaces, so `SENG KANG` equals `SENGKANG`.
+
+| Channel | Definition |
+| --- | --- |
+| `EXACT` | equal core keys, and equal subtype sets or one of them empty |
+| `ALIAS` | `EXACT` between one record's alias and the other's name or alias; an alias gives no other channel (R6.5) |
+| `NEAR_SPELL` | the same number of core tokens, one of which differs by one edit; both forms have at least three characters and no digit |
+| `NEAR_EXT` | one core is the other with at most two tokens left out, in the same order |
+| `NEAR_SUBTYPE` | equal core keys, subtype sets that differ and are both non-empty |
+| `DIFF` | both sides have a name or an alias and none of the above holds |
+| `NA` | a side has neither a name nor an alias (code label, address-style label without an alias, placeholder) |
+
+For schools the level is part of the identity, because two schools of one name share a campus: different levels are `DIFF`, and a level on one side only is `NEAR_SUBTYPE`, never `EXACT`. The thresholds above (one edit, three characters, two tokens) are lexicon entries and so part of `rule_set_version`.
 
 ### 8. Decision classes
 
