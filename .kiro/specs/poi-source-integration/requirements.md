@@ -103,8 +103,8 @@ Terms: a **publication** is one fetched, hashed copy of a source; an **observati
 
 ## R14 - Phasing and verification
 
-- **R14.1** WHEN the work is delivered THEN it SHALL be delivered in small pull requests, each independently verifiable by its own tests or by a read-only SQL verifier run on a disposable Neon branch, in the order given in `tasks.md`.
-- **R14.2** WHEN a phase touches SQL THEN it SHALL ship a verifier in the style of `sql/neon/verify_nearby_spatial_sql.sql` (read-only transaction, brute-force oracle, mutants that must fail) and SHALL NOT be run against production. Probes that must write to exercise a constraint SHALL run in a writable transaction that always ends in `ROLLBACK`, on a disposable branch, and SHALL check the expected SQLSTATE of each failure.
+- **R14.1** WHEN the work is delivered THEN it SHALL be delivered in small pull requests, each independently verifiable by its own tests or by a SQL verifier that runs in CI on an in-process PostgreSQL with PostGIS (and on a disposable Neon branch where the real corpus is needed), in the order given in `tasks.md`.
+- **R14.2** WHEN a phase touches SQL THEN it SHALL ship a verifier in the style of `sql/neon/verify_nearby_spatial_sql.sql` (read-only transaction, brute-force oracle, mutants that must fail) and SHALL NOT be run against production. Probes that must write to exercise a constraint SHALL run in a writable transaction that always ends in `ROLLBACK`, in CI or on a disposable branch, and SHALL check the expected SQLSTATE of each failure. Every verifier SHALL be shown, by a test, to refuse at least one deliberately broken version of what it checks.
 - **R14.3** WHEN a phase changes user-visible behaviour THEN `docs/guide/user-guide.md` SHALL be updated in the same PR.
 - **R14.4** Every phase SHALL pass `vp run check`; phases that change the Worker or the nearby route SHALL also pass the focused nearby suites.
 
