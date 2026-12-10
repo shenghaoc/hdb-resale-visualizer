@@ -45,7 +45,7 @@ inclusion: always
 - `vp run test`: Vitest unit and integration tests with `NODE_OPTIONS=--no-experimental-webstorage`.
 - `vp run test:e2e`: Playwright Chromium E2E against a production build and fixture API.
 - `vp run build`: production build with boundary check, TypeScript build, Vite build, and bundle check.
-- `vp run build:deploy`: Cloudflare deployment build path.
+- `vp run build:deploy`: Cloudflare deployment build path. It fails if `public/api/` exists (fixtures staged by `vp run setup:fixtures`), because static assets are served before the Worker.
 - `vp run build:full`: maintainer-only path that includes remote data sync.
 - `vp run db:migrate:local` / `vp run db:migrate:remote`: D1 migrations.
 - `vp run sync-data`: official dataset refresh into remote D1. It requires the three `CLOUDFLARE_*` variables; the upstream credentials are optional. OneMap Search and routing need `ONEMAP_TOKEN` (or `ONEMAP_EMAIL` with `ONEMAP_PASSWORD`).

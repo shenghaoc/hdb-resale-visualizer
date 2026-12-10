@@ -84,7 +84,7 @@ There are three local data modes. Mixing them up is the usual cause of empty map
 
 `vp dev` serves the SPA on `http://localhost:5173`. Docs under `/docs` work here because they are bundled markdown, not D1.
 
-`vp run setup:fixtures` is **not** a D1 seed. It stages fixture JSON for `vite preview` / Playwright. Those files are git-ignored (`public/api/`), so a deploy built from the repository does not contain them.
+`vp run setup:fixtures` is **not** a D1 seed. It stages fixture JSON for `vite preview` / Playwright. Those files are git-ignored (`public/api/`), so a deploy built from a clean checkout does not contain them. Static assets are served before the Worker, so a deployed copy would replace the `/api/*` routes: `build:deploy` (the build `wrangler deploy` runs) fails while `public/api/` exists. Remove it with `rm -rf public/api` before deploying from a machine that ran the E2E setup.
 
 `vp run db:migrate:local` creates schema only. The emulator starts empty — there is no JSON→D1 importer in this repo. `wrangler d1 execute hdb-resale --local --file=<sql>` can load SQL you supply; `tests/fixtures/public-data/` is JSON, not that SQL. `vp run sync-data` always writes **remote** D1 via the Cloudflare HTTP API and does not fill the local emulator.
 

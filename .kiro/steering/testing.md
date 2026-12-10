@@ -57,7 +57,7 @@ GitHub CI runs Node 24 with Vite+ (`vp`) on the pnpm lockfile. The base job (`.g
 
 When UI-affecting paths change, `.github/workflows/e2e.yml` also runs:
 
-- `vp run setup:fixtures` and `vp run build:deploy`, to build the `dist` artifact;
+- `vp run setup:fixtures` and `vp run build`, to build the `dist` artifact (`build:deploy` is the same build behind a guard that refuses staged fixtures);
 - the Playwright smoke subset (`tests/e2e/production-bootstrap.spec.ts`, `tests/e2e/app.spec.ts`, `tests/e2e/accessibility.spec.ts`) against that artifact; a manual `workflow_dispatch` run executes the full suite;
 - the Vitest Browser Mode tests under `tests/browser` in Chromium.
 

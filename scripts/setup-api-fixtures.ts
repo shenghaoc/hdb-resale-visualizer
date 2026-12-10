@@ -4,8 +4,9 @@
  *
  * Used by Playwright E2E: the production build copies `public/` into `dist/`,
  * and `vite preview` serves whatever is there. `public/api/` is git-ignored,
- * so a deploy built from the repository does not contain these files: they
- * are dev/test-only.
+ * so a deploy built from a clean checkout does not contain these files, and
+ * `build:deploy` refuses to run while the directory exists
+ * (`scripts/check-deploy-fixtures.ts`): they are dev/test-only.
  */
 import fs from "node:fs/promises";
 import path from "node:path";

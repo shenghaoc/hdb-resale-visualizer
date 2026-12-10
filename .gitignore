@@ -155,7 +155,8 @@ Thumbs.db
 public/data/
 
 # Locally-staged API fixtures (`pnpm run setup:fixtures`) for E2E preview.
-# Git-ignored, so a deploy built from the repository never contains them.
+# Git-ignored, so a deploy built from a clean checkout never contains them;
+# `build:deploy` fails while this directory exists (scripts/check-deploy-fixtures.ts).
 public/api/
 
 # Legacy on-disk geocode/routing caches — replaced by D1 tables.

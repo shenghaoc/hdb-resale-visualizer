@@ -89,7 +89,8 @@ jobs:
         run: vp run setup:fixtures
 
       - name: Production build
-        run: vp run build:deploy
+        # Not build:deploy: that build refuses staged fixtures, and this artifact needs them.
+        run: vp run build
 
       - name: Upload dist artifact
         uses: actions/upload-artifact@v7
