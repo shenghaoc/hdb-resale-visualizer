@@ -4,7 +4,10 @@
  * `tests/unit/crs-contract.test.ts` and `tests/unit/poi-sql-lint.test.ts` apply it.
  */
 
-/** Argument lists (top-level, parenthesis-balanced) of every call to `fn` in `sql`. */
+/**
+ * Argument lists (top-level, parenthesis-balanced) of every call to `fn` in `sql`. A comma or parenthesis inside a
+ * quoted identifier (`"a,b"`) or a string literal (`'a)b'`) is text, not structure; a doubled quote is an escape.
+ */
 export function callsOf(sql: string, fn: string): string[][] {
   const calls: string[][] = [];
   const opening = new RegExp(`\\b${fn}\\s*\\(`, "gi");
@@ -14,7 +17,13 @@ export function callsOf(sql: string, fn: string): string[][] {
     let start = match.index + match[0].length;
     for (let i = start; i < sql.length && depth > 0; i++) {
       const c = sql[i];
-      if (c === "(") depth++;
+      if (c === '"' || c === "'") {
+        for (i++; i < sql.length; i++) {
+          if (sql[i] !== c) continue;
+          if (sql[i + 1] !== c) break;
+          i++;
+        }
+      } else if (c === "(") depth++;
       else if (c === ")") {
         depth--;
         if (depth === 0) args.push(sql.slice(start, i).trim());
@@ -83,11 +92,27 @@ function isSvy21Operand(operand: string, svy21Names: ReadonlySet<string>): boole
   return bare !== null && svy21Names.has(bare[1].toLowerCase());
 }
 
-/** Functions whose numeric argument or result is in the units of the geometry's SRID, and that have no geography form. */
-const PLANAR_ONLY_FUNCTIONS = ["ST_ClusterDBSCAN", "ST_ClusterWithin", "ST_DFullyWithin"];
 /**
- * Topological predicates (R4.2: containment is decided on SVY21). On two SVY21 geometries they are planar and exact
- * for the projected shapes; the three that PostGIS also defines on geography may compare two geography operands.
+ * Functions whose numeric argument or result is in the units of the geometry's SRID, with the number of geometry
+ * operands each reads. None has a geodesic form the contract accepts: `ST_Buffer` on geography picks a planar
+ * projection of its own, and the standing rule is that a buffer is made in SVY21.
+ */
+const PLANAR_ONLY_FUNCTIONS: Record<string, 1 | 2> = {
+  ST_ClusterDBSCAN: 1,
+  ST_ClusterWithin: 1,
+  ST_Buffer: 1,
+  ST_DFullyWithin: 2,
+  ST_3DDWithin: 2,
+  ST_3DDFullyWithin: 2,
+  ST_3DDistance: 2,
+  ST_MaxDistance: 2,
+  ST_3DMaxDistance: 2,
+  ST_HausdorffDistance: 2,
+  ST_FrechetDistance: 2,
+};
+/**
+ * Topological predicates. R4.2: containment is decided on SVY21, so both operands must be SVY21 geometry; the
+ * geography forms PostGIS has for some of them are not accepted.
  */
 const PREDICATES = [
   "ST_Contains",
@@ -101,9 +126,33 @@ const PREDICATES = [
   "ST_Overlaps",
   "ST_Disjoint",
 ];
-const GEOGRAPHY_PREDICATES = new Set(["ST_Covers", "ST_CoveredBy", "ST_Intersects"]);
 /** Measures that are metres on geography and SRID units on geometry. */
-const MEASURES = ["ST_Area", "ST_Length", "ST_Perimeter", "ST_Buffer"];
+const MEASURES = ["ST_Area", "ST_Length", "ST_Perimeter"];
+
+/**
+ * The expression a statement names `AS <alias>`, for each alias that is also the name of an SVY21 column. The text
+ * runs back from `AS` to the comma or SELECT that opens the select-list item.
+ */
+function aliasedAsSvy21(sql: string, svy21Names: ReadonlySet<string>): [string, string][] {
+  const found: [string, string][] = [];
+  const alias = new RegExp(`\\bAS\\s+(${IDENTIFIER})\\b`, "gi");
+  for (const match of sql.matchAll(alias)) {
+    if (!svy21Names.has(match[1].toLowerCase())) continue;
+    let depth = 0;
+    let start = match.index;
+    while (start > 0) {
+      const c = sql[start - 1];
+      if (c === ")") depth++;
+      else if (c === "(") {
+        if (depth === 0) break;
+        depth--;
+      } else if (depth === 0 && (c === "," || /\bSELECT\s*$/i.test(sql.slice(0, start)))) break;
+      start--;
+    }
+    found.push([match[1], sql.slice(start, match.index).trim()]);
+  }
+  return found;
+}
 
 /**
  * Every way the text of a SQL statement can break the contract. Empty means it does not. `declaredGeography` holds
@@ -149,11 +198,19 @@ export function crsViolations(
         );
     }
   }
-  for (const fn of PLANAR_ONLY_FUNCTIONS) {
+  // A column name proves SVY21 only while nothing else carries it: a CTE that names a 4326 expression `loc_svy21`
+  // would pass every check below, so such an alias must itself be SVY21.
+  for (const [name, expression] of aliasedAsSvy21(sql, declaredSvy21)) {
+    if (!isSvy21Operand(expression, declaredSvy21))
+      found.push(
+        `an alias may reuse the SVY21 column name ${name} only for SVY21 geometry, found ${expression} AS ${name}`,
+      );
+  }
+  for (const [fn, operandCount] of Object.entries(PLANAR_ONLY_FUNCTIONS)) {
     for (const args of callsOf(sql, fn)) {
-      const geometries = fn === "ST_DFullyWithin" ? args.slice(0, 2) : args.slice(0, 1);
+      const geometries = args.slice(0, operandCount);
       if (
-        geometries.length === 0 ||
+        geometries.length < operandCount ||
         !geometries.every((operand) => isSvy21Operand(operand, declaredSvy21))
       )
         found.push(`${fn} is planar and must read SVY21 geometry, found ${fn}(${args.join(", ")})`);
@@ -164,16 +221,8 @@ export function crsViolations(
       const operands = args.slice(0, 2);
       const all = (test: (operand: string) => boolean) =>
         operands.length === 2 && operands.every(test);
-      if (
-        !all((operand) => isSvy21Operand(operand, declaredSvy21)) &&
-        !(
-          GEOGRAPHY_PREDICATES.has(fn) &&
-          all((operand) => isGeographyOperand(operand, geographyNames))
-        )
-      )
-        found.push(
-          `${fn} must compare two SVY21 geometries${GEOGRAPHY_PREDICATES.has(fn) ? " or two geography operands" : ""}, found ${fn}(${args.join(", ")})`,
-        );
+      if (!all((operand) => isSvy21Operand(operand, declaredSvy21)))
+        found.push(`${fn} must compare two SVY21 geometries, found ${fn}(${args.join(", ")})`);
     }
   }
   for (const fn of MEASURES) {

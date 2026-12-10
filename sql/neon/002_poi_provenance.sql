@@ -47,9 +47,7 @@ BEGIN
     END IF;
   END LOOP;
   IF to_regprocedure('public.poi_assert_svy21(geometry)') IS NOT NULL
-    OR to_regprocedure('public.poi_observation_is_immutable()') IS NOT NULL
-    OR to_regprocedure('public.poi_publication_accepted_needs_admitted_source()') IS NOT NULL
-    OR to_regprocedure('public.poi_source_admitted_while_accepted()') IS NOT NULL THEN
+    OR to_regprocedure('public.poi_observation_is_immutable()') IS NOT NULL THEN
     RAISE EXCEPTION 'POI provenance already present: a poi_* function exists; this file does not upgrade an earlier version';
   END IF;
 END
@@ -60,9 +58,12 @@ CREATE EXTENSION IF NOT EXISTS pg_trgm;
 -- The guard for every planar computation (blocking radius, DBSCAN eps, tolerance bands, containment). It returns
 -- its argument unchanged when that is an SVY21 (EPSG:3414) geometry lying inside the SVY21 image of the admission
 -- box, and raises otherwise, so degrees can never be read as metres and a relabelled point never passes.
--- The bounds are the bounding rectangle of the ST_Transform image of the admission box (lng 103.55 to 104.15,
--- lat 1.15 to 1.47, the constants of shared/poi/region.ts), widened outwards to whole metres;
--- sql/neon/verify_poi_crs.sql recomputes them with ST_Transform.
+-- Two tests. First a rectangle: the bounding rectangle of the ST_Transform image of the admission box (lng 103.55
+-- to 104.15, lat 1.15 to 1.47, the constants of shared/poi/region.ts), widened outwards to whole metres. It refuses
+-- degrees and far-off values before any conversion. Then the region itself: the image of the box is not a rectangle
+-- in SVY21, so the geometry is converted back and its longitude and latitude are compared with the box, with
+-- 1e-8 degrees (about 1 mm, the round-trip limit) of slack so that a point on the edge passes.
+-- sql/neon/verify_poi_crs.sql recomputes the rectangle with ST_Transform and probes both sides of the edge.
 CREATE FUNCTION public.poi_assert_svy21(g geometry)
 RETURNS geometry LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE
 SET search_path = pg_catalog, public AS $function$
@@ -80,6 +81,12 @@ BEGIN
   IF ST_XMin(envelope) < -3533 OR ST_XMax(envelope) > 63246
     OR ST_YMin(envelope) < 14786 OR ST_YMax(envelope) > 50174 THEN
     RAISE EXCEPTION 'poi_assert_svy21: geometry lies outside the SVY21 image of the admission box'
+      USING ERRCODE = 'data_exception';
+  END IF;
+  envelope := Box2D(ST_Transform(g, 4326));
+  IF ST_XMin(envelope) < 103.55 - 1e-8 OR ST_XMax(envelope) > 104.15 + 1e-8
+    OR ST_YMin(envelope) < 1.15 - 1e-8 OR ST_YMax(envelope) > 1.47 + 1e-8 THEN
+    RAISE EXCEPTION 'poi_assert_svy21: geometry lies outside the admission box'
       USING ERRCODE = 'data_exception';
   END IF;
   RETURN g;
@@ -117,6 +124,8 @@ CREATE TABLE public.poi_source (
   admission_status text NOT NULL CHECK (admission_status IN ('candidate', 'admitted', 'excluded')),
   -- The recorded owner decision that admits a share-alike source; without one it stays a candidate (R1.3).
   owner_decision text CHECK (length(trim(owner_decision)) > 0),
+  -- The target of poi_publication's composite reference: an accepted publication holds its source at 'admitted'.
+  CONSTRAINT poi_source_admission_pair UNIQUE (source_id, admission_status),
   CONSTRAINT poi_source_share_alike_needs_decision
     CHECK (admission_status <> 'admitted' OR licence_class <> 'share-alike' OR owner_decision IS NOT NULL)
 );
@@ -131,51 +140,17 @@ CREATE TABLE public.poi_publication (
   status text NOT NULL CHECK (status IN ('staged', 'accepted', 'quarantined', 'superseded')),
   validation_report jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(validation_report) = 'object'),
   rule_set_version text REFERENCES public.poi_rule_set (rule_set_version),
+  -- Only an admitted source may have an accepted publication (R1.1). The column is 'admitted' for an accepted
+  -- publication and NULL otherwise, and a NULL column switches the reference off, so the rule is a foreign key:
+  -- it holds from both sides (accepting a publication, and moving a source out of 'admitted') under any
+  -- isolation level, with no trigger.
+  accepted_source_status text GENERATED ALWAYS AS (CASE WHEN status = 'accepted' THEN 'admitted' END) STORED,
+  CONSTRAINT poi_publication_accepted_needs_admitted_source
+    FOREIGN KEY (source_id, accepted_source_status) REFERENCES public.poi_source (source_id, admission_status),
   CONSTRAINT poi_publication_content_once UNIQUE (source_id, content_sha256),
   -- The target of poi_observation's composite reference: an observation's source is its publication's source.
   CONSTRAINT poi_publication_source_pair UNIQUE (publication_id, source_id)
 );
-
--- Only an admitted source may have an accepted publication (R1.1): a CHECK cannot read another table, so two
--- triggers hold the rule from both sides. Each reports SQLSTATE 23514 with a constraint name, as a CHECK would.
--- Not SECURITY DEFINER.
-CREATE FUNCTION public.poi_publication_accepted_needs_admitted_source()
-RETURNS trigger LANGUAGE plpgsql
-SET search_path = pg_catalog, pg_temp AS $function$
-BEGIN
-  -- The row lock makes a concurrent change of the source's admission wait for this transaction.
-  IF NEW.status = 'accepted' AND NOT EXISTS (
-    SELECT 1 FROM public.poi_source AS s
-    WHERE s.source_id = NEW.source_id AND s.admission_status = 'admitted'
-    FOR SHARE
-  ) THEN
-    RAISE EXCEPTION 'publication % cannot be accepted: source % is not admitted', NEW.publication_id, NEW.source_id
-      USING ERRCODE = 'check_violation', CONSTRAINT = 'poi_publication_accepted_needs_admitted_source';
-  END IF;
-  RETURN NEW;
-END
-$function$;
-CREATE TRIGGER poi_publication_accepted_source
-  BEFORE INSERT OR UPDATE OF status, source_id ON public.poi_publication
-  FOR EACH ROW EXECUTE FUNCTION public.poi_publication_accepted_needs_admitted_source();
-
-CREATE FUNCTION public.poi_source_admitted_while_accepted()
-RETURNS trigger LANGUAGE plpgsql
-SET search_path = pg_catalog, pg_temp AS $function$
-BEGIN
-  IF NEW.admission_status <> 'admitted' AND EXISTS (
-    SELECT 1 FROM public.poi_publication AS p
-    WHERE p.source_id = NEW.source_id AND p.status = 'accepted'
-  ) THEN
-    RAISE EXCEPTION 'source % has an accepted publication and must stay admitted until it is superseded or quarantined', NEW.source_id
-      USING ERRCODE = 'check_violation', CONSTRAINT = 'poi_source_admitted_while_accepted';
-  END IF;
-  RETURN NEW;
-END
-$function$;
-CREATE TRIGGER poi_source_admission_guard
-  BEFORE UPDATE OF admission_status ON public.poi_source
-  FOR EACH ROW EXECUTE FUNCTION public.poi_source_admitted_while_accepted();
 -- One accepted publication per source. Promotion supersedes the previous one in the same transaction.
 CREATE UNIQUE INDEX poi_publication_one_accepted
   ON public.poi_publication (source_id) WHERE status = 'accepted';
@@ -303,10 +278,13 @@ CREATE TABLE public.poi_entity (
       THEN ST_SetSRID(ST_MakePoint(lng,lat),4326)::geography END) STORED,
   CONSTRAINT poi_entity_lng_lat_together CHECK ((lng IS NULL) = (lat IS NULL)),
   CONSTRAINT poi_entity_position_method_matches CHECK ((position_method = 'none') = (lng IS NULL)),
-  -- Only an ambiguous entity names the entities it could not be told apart from (R7.3).
   -- An ambiguous entity names the entities it is ambiguous with, and only an ambiguous entity does (R7.3).
   CONSTRAINT poi_entity_ambiguous_names_counterparts
     CHECK ((resolution_class = 'ambiguous') = (cardinality(ambiguous_with) > 0)),
+  -- Each counterpart is an entity id: no NULL element (ARRAY[NULL] has cardinality 1) and nothing else.
+  CONSTRAINT poi_entity_ambiguous_with_are_ids
+    CHECK (array_position(ambiguous_with, NULL) IS NULL
+      AND array_to_string(ambiguous_with, ',') ~ '^([0-9a-f]{64}(,[0-9a-f]{64})*)?$'),
   CONSTRAINT poi_entity_not_its_own_parent CHECK (parent_entity_id <> entity_id)
 );
 CREATE INDEX poi_entity_location_gist ON public.poi_entity USING GIST (location);
@@ -337,7 +315,5 @@ REVOKE ALL ON TABLE
   public.poi_entity, public.poi_entity_member, public.poi_entity_alias, public.poi_rule_set
   FROM PUBLIC, hdb_benchmark_runtime;
 REVOKE EXECUTE ON FUNCTION public.poi_observation_is_immutable() FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION public.poi_publication_accepted_needs_admitted_source() FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION public.poi_source_admitted_while_accepted() FROM PUBLIC;
 
 COMMIT;

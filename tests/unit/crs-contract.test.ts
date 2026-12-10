@@ -2,7 +2,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import { NEARBY_SPATIAL_SQL, queryNearbyPlaces } from "../../worker/nearby-spatial-query";
-import { crsViolations, geographyColumns, svy21Columns } from "../helpers/crsSqlScanner";
+import { callsOf, crsViolations, geographyColumns, svy21Columns } from "../helpers/crsSqlScanner";
 
 /**
  * Static guard for the coordinate-system contract (.kiro/specs/geospatial-programme, R1). It reads SQL text, so it is
@@ -188,12 +188,23 @@ describe("coordinate-system contract (static)", () => {
       [
         "an intersection of a geography with a geometry",
         "SELECT 1 WHERE ST_Intersects(o.location, o.footprint)",
-        "ST_Intersects must compare two SVY21 geometries or two geography operands",
+        "ST_Intersects must compare two SVY21 geometries",
       ],
       [
-        "a predicate with no geography form given geography",
-        "SELECT 1 WHERE ST_Within(a.location, b.location)",
-        "ST_Within must compare two SVY21 geometries",
+        "containment decided on geography",
+        "SELECT 1 WHERE ST_Covers(o.footprint::geography, o.location)",
+        "ST_Covers must compare two SVY21 geometries",
+      ],
+      [
+        "a geometry-only distance variant on 4326 geometry",
+        "SELECT 1 WHERE ST_3DDWithin(a.footprint, b.footprint, 150)",
+        "ST_3DDWithin is planar",
+      ],
+      ["a buffer on geography", "SELECT ST_Buffer(o.location, 50)", "ST_Buffer is planar"],
+      [
+        "a 4326 expression given the name of an SVY21 column",
+        "WITH p AS (SELECT location::geometry AS loc_svy21 FROM public.poi_observation) SELECT ST_DWithin(a.loc_svy21, b.loc_svy21, 150) FROM p a CROSS JOIN p b",
+        "an alias may reuse the SVY21 column name loc_svy21 only for SVY21 geometry, found location::geometry AS loc_svy21",
       ],
     ])("%s", (_name, sql, message) => {
       expect(
@@ -203,10 +214,22 @@ describe("coordinate-system contract (static)", () => {
       ).toContain(message);
     });
 
+    it("reads a comma or parenthesis inside a quoted identifier or a literal as text", () => {
+      expect(callsOf('SELECT ST_Transform("source,geom", 3414)', "ST_Transform")).toEqual([
+        ['"source,geom"', "3414"],
+      ]);
+      expect(callsOf("SELECT f('a)b', 'it''s, fine', x)", "f")).toEqual([
+        ["'a)b'", "'it''s, fine'", "x"],
+      ]);
+      expect(
+        crsViolations('SELECT ST_Transform("source,geom", 3414), ST_Transform(g, 3414)'),
+      ).toEqual([]);
+    });
+
     it("accepts planar work on SVY21 geometry: typed columns, ST_Transform(..., 3414) and the guard", () => {
       expect(
         crsViolations(
-          "SELECT ST_ClusterDBSCAN(o.loc_svy21, 400, 1) OVER (), ST_Area(o.footprint_svy21), ST_DWithin(a.loc_svy21, ST_Transform(b.g, 3414), 400), ST_Distance(public.poi_assert_svy21(a.g), poi_assert_svy21(b.g))",
+          "WITH p AS (SELECT o.id, o.loc_svy21 AS loc_svy21, ST_Transform(o.footprint, 3414) AS footprint_svy21 FROM public.poi_observation o) SELECT ST_ClusterDBSCAN(o.loc_svy21, 400, 1) OVER (), ST_Area(o.footprint_svy21), ST_DWithin(a.loc_svy21, ST_Transform(b.g, 3414), 400), ST_Distance(public.poi_assert_svy21(a.g), poi_assert_svy21(b.g)), ST_Covers(o.footprint_svy21, o.loc_svy21), ST_3DDWithin(a.loc_svy21, b.loc_svy21, 150), ST_Buffer(o.loc_svy21, 50)",
           new Set(["location"]),
           new Set(["loc_svy21", "footprint_svy21"]),
         ),

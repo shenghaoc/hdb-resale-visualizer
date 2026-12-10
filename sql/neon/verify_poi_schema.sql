@@ -101,7 +101,7 @@ BEGIN
     SELECT 1 FROM public.poi_observation AS o
     CROSS JOIN LATERAL (SELECT ST_Transform(ST_SetSRID(ST_MakePoint(o.lng,o.lat),4326),3414) AS svy) AS direct
     WHERE o.lng IS NOT NULL AND (
-      o.loc_svy21 IS NULL OR ST_SRID(o.loc_svy21) <> 3414
+      o.location IS NULL OR o.loc_svy21 IS NULL OR ST_SRID(o.loc_svy21) <> 3414
       OR ST_X(o.loc_svy21) <> ST_X(direct.svy) OR ST_Y(o.loc_svy21) <> ST_Y(direct.svy)
       OR ST_X(o.location::geometry) <> o.lng OR ST_Y(o.location::geometry) <> o.lat)
   ) THEN
@@ -220,18 +220,28 @@ BEGIN
             record_key_spec, admission_status)
           VALUES ('verify-fixture-c', 'Fixture', 'd_c', 'https://example.invalid/c', 'SODL-1.0', 'https://example.invalid/l',
             'attribution', 'Fixture C', 'group-c', 30, 'anonymous-download', 'EPSG:4326', 'source-point', 'id', 'approved')$s$),
-      ('accepting a publication of a source that is not admitted', '23514', 'poi_publication_accepted_needs_admitted_source',
+      ('accepting a publication of a source that is not admitted', '23503', 'poi_publication_accepted_needs_admitted_source',
         format($s$UPDATE public.poi_publication SET status = 'accepted' WHERE publication_id = %L$s$, h || '7')),
-      ('a new accepted publication of a source that is not admitted', '23514', 'poi_publication_accepted_needs_admitted_source',
+      ('a new accepted publication of a source that is not admitted', '23503', 'poi_publication_accepted_needs_admitted_source',
         format($s$INSERT INTO public.poi_publication (publication_id, source_id, content_sha256, retrieved_at, record_count, status)
           VALUES (%L, 'verify-fixture-n', %L, '2026-12-02T00:00:00Z', 1, 'accepted')$s$, h || 'd', h || '4')),
-      ('withdrawing the admission of a source that has an accepted publication', '23514', 'poi_source_admitted_while_accepted',
+      ('withdrawing the admission of a source that has an accepted publication', '23503', 'poi_publication_accepted_needs_admitted_source',
         $s$UPDATE public.poi_source SET admission_status = 'candidate' WHERE source_id = 'verify-fixture-a'$s$),
       ('an ambiguous entity that names no counterpart', '23514', 'poi_entity_ambiguous_names_counterparts',
         format($s$INSERT INTO public.poi_entity (entity_id, kind, rule_set_version, anchor_record_id, name, resolution_class,
             corroboration_scope, lifecycle, lng, lat, position_method)
           VALUES (%L, 'hawker_centre', %L, %L, 'Fixture', 'ambiguous', 'multi-source', 'operational', 103.8, 1.3,
             'source-point')$s$, h || 'f', rule_set, h || '2')),
+      ('an ambiguous entity whose only counterpart is NULL', '23514', 'poi_entity_ambiguous_with_are_ids',
+        format($s$INSERT INTO public.poi_entity (entity_id, kind, rule_set_version, anchor_record_id, name, resolution_class,
+            corroboration_scope, lifecycle, lng, lat, position_method, ambiguous_with)
+          VALUES (%L, 'hawker_centre', %L, %L, 'Fixture', 'ambiguous', 'multi-source', 'operational', 103.8, 1.3,
+            'source-point', ARRAY[NULL]::text[])$s$, h || 'f', rule_set, h || '2')),
+      ('an ambiguous entity whose counterpart is not an id', '23514', 'poi_entity_ambiguous_with_are_ids',
+        format($s$INSERT INTO public.poi_entity (entity_id, kind, rule_set_version, anchor_record_id, name, resolution_class,
+            corroboration_scope, lifecycle, lng, lat, position_method, ambiguous_with)
+          VALUES (%L, 'hawker_centre', %L, %L, 'Fixture', 'ambiguous', 'multi-source', 'operational', 103.8, 1.3,
+            'source-point', ARRAY['x'])$s$, h || 'f', rule_set, h || '2')),
       ('an entity that lists ambiguous partners without being ambiguous', '23514', 'poi_entity_ambiguous_names_counterparts',
         format($s$INSERT INTO public.poi_entity (entity_id, kind, rule_set_version, anchor_record_id, name, resolution_class,
             corroboration_scope, lifecycle, lng, lat, position_method, ambiguous_with)
@@ -285,7 +295,9 @@ BEGIN
   FROM unnest(ARRAY['poi_source', 'poi_publication', 'poi_observation', 'poi_match', 'poi_entity',
     'poi_entity_member', 'poi_entity_alias', 'poi_rule_set']) AS t
   WHERE has_table_privilege('hdb_benchmark_runtime', 'public.' || t,
-    'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER');
+      'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
+    -- A grant on one column gives no table privilege, so columns are asked separately.
+    OR has_any_column_privilege('hdb_benchmark_runtime', 'public.' || t, 'SELECT, INSERT, UPDATE, REFERENCES');
   IF runtime_privileges <> 0 THEN
     failures := failures || format('privileges: hdb_benchmark_runtime holds a privilege on %s poi_* tables', runtime_privileges);
   END IF;

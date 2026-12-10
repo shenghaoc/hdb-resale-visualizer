@@ -234,6 +234,17 @@ describe("PostGIS side", () => {
     await expect(before.run(VERIFIER)).rejects.toThrow("needs sql/neon/002_poi_provenance.sql");
   });
 
+  /**
+   * The guard has two tests, and the second (the region) also refuses what the first (SRID and rectangle) refuses.
+   * A mutant of the first test is therefore applied to a guard whose region test is already off, so that the case
+   * shows what the first test alone is for.
+   */
+  const REGION_TEST = "  envelope := Box2D(ST_Transform(g, 4326));";
+  const WITHOUT_REGION_TEST = mutate(
+    MIGRATION,
+    REGION_TEST,
+    "  envelope := Box2D(ST_SetSRID(ST_MakePoint(103.8, 1.3), 4326));",
+  );
   /** The migration with one coordinate rule broken, and the numbered case that must then report it. */
   const MUTANT_MIGRATIONS: [string, string, string, string][] = [
     [
@@ -255,6 +266,12 @@ describe("PostGIS side", () => {
       "7 offshore: the guard accepts (103.76, 1.5), outside the admission box",
     ],
     [
+      "a guard that tests only the enclosing rectangle",
+      "    OR ST_YMin(envelope) < 1.15 - 1e-8 OR ST_YMax(envelope) > 1.47 + 1e-8 THEN",
+      "    OR ST_YMin(envelope) < 1.15 - 1e-8 THEN",
+      "1 image: the guard accepts (103.76, 1.470001), inside the rectangle and outside the admission box",
+    ],
+    [
       "a stored SVY21 column that is a relabel (ST_SetSRID(..., 3414))",
       "      THEN ST_Transform(ST_SetSRID(ST_MakePoint(lng,lat),4326),3414) END) STORED,",
       "      THEN ST_SetSRID(ST_MakePoint(lng,lat),3414) END) STORED,",
@@ -264,7 +281,9 @@ describe("PostGIS side", () => {
   it.each(MUTANT_MIGRATIONS)("the verifier refuses %s", async (_name, from, to, report) => {
     const mutant = await before.fork();
     try {
-      await mutant.run(mutate(MIGRATION, from, to));
+      const base =
+        from.includes("1e-8") || from.includes("STORED") ? MIGRATION : WITHOUT_REGION_TEST;
+      await mutant.run(mutate(base, from, to));
       await expect(mutant.run(VERIFIER)).rejects.toThrow(report);
     } finally {
       await mutant.close();

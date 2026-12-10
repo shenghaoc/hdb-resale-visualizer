@@ -71,7 +71,7 @@ const FINGERPRINT = `
       WHERE schemaname = 'public'),
     'constraints', (SELECT jsonb_agg(conrelid::regclass::text || ' ' || conname || ' ' || pg_get_constraintdef(oid)
       ORDER BY conrelid::regclass::text, conname) FROM pg_constraint JOIN scanned ON ('public.' || scanned.name)::regclass = conrelid),
-    'triggers', (SELECT jsonb_agg(pg_get_triggerdef(t.oid) ORDER BY t.tgname) FROM pg_trigger AS t
+    'triggers', (SELECT jsonb_agg(pg_get_triggerdef(t.oid) || ' enabled=' || t.tgenabled::text ORDER BY t.tgname) FROM pg_trigger AS t
       JOIN scanned ON ('public.' || scanned.name)::regclass = t.tgrelid WHERE NOT t.tgisinternal),
     'tables', (SELECT jsonb_agg(jsonb_build_array(relname, relowner::regrole::text, relacl::text, relrowsecurity)
       ORDER BY relname) FROM pg_class JOIN scanned ON scanned.name = relname WHERE relnamespace = 'public'::regnamespace)
@@ -135,6 +135,12 @@ describe("sql/neon/002_poi_provenance.sql", () => {
       const rewritten = await fingerprint(touched);
       expect(rewritten.schema).toBe(fixture.schema);
       expect(rewritten.rows).not.toEqual(fixture.rows);
+      // A disabled trigger keeps its definition; only its enablement changes.
+      await touched.db.exec("ALTER TABLE public.blocks DISABLE TRIGGER block_location_sync");
+      const disabled = await fingerprint(touched);
+      expect(disabled.schema).not.toBe(fixture.schema);
+      await touched.db.exec("ALTER TABLE public.blocks ENABLE TRIGGER block_location_sync");
+      expect((await fingerprint(touched)).schema).toBe(fixture.schema);
       await touched.db.exec("ALTER TABLE public.blocks ADD COLUMN note text");
       expect((await fingerprint(touched)).schema).not.toBe(fixture.schema);
     } finally {
@@ -228,6 +234,13 @@ describe("sql/neon/002_poi_provenance.sql", () => {
       } finally {
         await leaking.close();
       }
+      // A grant on one column gives no table privilege; the verifier still reports it.
+      await generous.db.exec(
+        "GRANT SELECT (source_id) ON public.poi_source TO hdb_benchmark_runtime",
+      );
+      await expect(generous.run(VERIFIER)).rejects.toThrow(
+        "privileges: hdb_benchmark_runtime holds a privilege on 1 poi_* tables",
+      );
     } finally {
       await generous.close();
     }
@@ -250,7 +263,7 @@ describe("sql/neon/verify_poi_schema.sql", () => {
     const notices: string[] = [];
     await migrated.db.exec(VERIFIER, { onNotice: (notice) => notices.push(notice.message ?? "") });
     expect(notices.join("\n")).toMatch(
-      /POI schema holds: 34 invalid statements each rejected by its own constraint/,
+      /POI schema holds: 36 invalid statements each rejected by its own constraint/,
     );
     expect(await rowCounts(migrated)).toEqual(EMPTY);
   });
@@ -286,16 +299,22 @@ describe("sql/neon/verify_poi_schema.sql", () => {
   /** The migration with one rule removed or weakened, and the probe that must then report it. */
   const MUTANT_SCHEMAS: [string, string, string, string][] = [
     [
-      "the admitted-source rule on a publication",
-      "CREATE TRIGGER poi_publication_accepted_source\n  BEFORE INSERT OR UPDATE OF status, source_id ON public.poi_publication\n  FOR EACH ROW EXECUTE FUNCTION public.poi_publication_accepted_needs_admitted_source();",
+      "the admitted-source reference of a publication",
+      "  CONSTRAINT poi_publication_accepted_needs_admitted_source\n    FOREIGN KEY (source_id, accepted_source_status) REFERENCES public.poi_source (source_id, admission_status),\n",
       "",
-      "accepting a publication of a source that is not admitted: accepted (expected SQLSTATE 23514)",
+      "accepting a publication of a source that is not admitted: accepted (expected SQLSTATE 23503)",
     ],
     [
-      "the rule that a source with an accepted publication stays admitted",
-      "CREATE TRIGGER poi_source_admission_guard\n  BEFORE UPDATE OF admission_status ON public.poi_source\n  FOR EACH ROW EXECUTE FUNCTION public.poi_source_admitted_while_accepted();",
-      "",
-      "withdrawing the admission of a source that has an accepted publication: accepted (expected SQLSTATE 23514)",
+      "the rule that a counterpart is an id",
+      "    CHECK (array_position(ambiguous_with, NULL) IS NULL\n      AND",
+      "    CHECK (",
+      "an ambiguous entity whose only counterpart is NULL: accepted (expected SQLSTATE 23514)",
+    ],
+    [
+      "the generated WGS84 point of an observation",
+      "      THEN ST_SetSRID(ST_MakePoint(lng,lat),4326)::geography END) STORED,\n  -- SVY21 exists only",
+      "      THEN NULL::geography END) STORED,\n  -- SVY21 exists only",
+      "generated: loc_svy21 is not the direct ST_Transform of (lng, lat), or location is not (lng, lat)",
     ],
     [
       "the counterpart rule of an ambiguous entity",
@@ -414,7 +433,7 @@ describe("row shapes: DDL, TypeScript types and Zod schemas", () => {
           "SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name LIKE 'poi\\_%' AND table_name <> 'poi_locations' AND is_generated = 'ALWAYS' ORDER BY 1",
         )
       ).map((row) => row.column_name),
-    ).toEqual(["footprint_svy21", "loc_svy21", "location", "location"]);
+    ).toEqual(["accepted_source_status", "footprint_svy21", "loc_svy21", "location", "location"]);
   });
 
   it("every value list of the types is the IN list of its CHECK constraint, in the same order", async () => {

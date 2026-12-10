@@ -1,9 +1,10 @@
 -- Coordinate-system verifier for the POI tables (.kiro/specs/poi-source-integration, R4.1 to R4.5, T2.2).
 -- Requires sql/neon/002_poi_provenance.sql. READ ONLY: it reads no row of any table, creates nothing, and aborts up
 -- front unless `transaction_read_only` is on. It runs in CI (tests/unit/poi-crs.test.ts, in-process PostgreSQL with
--- PostGIS) and on any branch that has 002.
+-- PostGIS) or on a disposable Neon fork that has 002. Never on a serving branch (R14.2): a read-only transaction
+-- does not make a serving branch a place for verification.
 --
---   psql "$BRANCH_URL" -v ON_ERROR_STOP=1 -f sql/neon/verify_poi_crs.sql
+--   psql "$DISPOSABLE_BRANCH_URL" -v ON_ERROR_STOP=1 -f sql/neon/verify_poi_crs.sql
 --
 -- sql/neon/verify_crs_contract.sql checks the general contract (axis order, label against conversion, units). This
 -- file checks what the POI work adds: the admission box and its SVY21 image, the `poi_assert_svy21` guard, the
@@ -64,6 +65,23 @@ BEGIN
     EXCEPTION WHEN data_exception THEN NULL;
     END;
   END LOOP;
+
+  -- The image is not a rectangle in SVY21. At longitude 103.76 the northern edge (lat 1.47) projects to a northing
+  -- below the rectangle's 50174, so a point 0.000001 degrees (about 0.11 m) north of the edge is inside the
+  -- rectangle and outside the box. The guard accepts the edge and refuses the point beyond it.
+  IF ST_Y(ST_Transform(ST_SetSRID(ST_MakePoint(103.76, 1.470001), 4326), 3414)) >= 50174 THEN
+    failures := failures || '1 image: not vacuous check failed; (103.76, 1.470001) should be inside the rectangle'::text;
+  END IF;
+  BEGIN
+    PERFORM public.poi_assert_svy21(ST_Transform(ST_SetSRID(ST_MakePoint(103.76, 1.47), 4326), 3414));
+  EXCEPTION WHEN OTHERS THEN
+    failures := failures || '1 image: the guard refuses a point on the northern edge of the admission box'::text;
+  END;
+  BEGIN
+    PERFORM public.poi_assert_svy21(ST_Transform(ST_SetSRID(ST_MakePoint(103.76, 1.470001), 4326), 3414));
+    failures := failures || '1 image: the guard accepts (103.76, 1.470001), inside the rectangle and outside the admission box'::text;
+  EXCEPTION WHEN data_exception THEN NULL;
+  END;
 
   -- 2. Longitude and latitude swapped: an error, never a row.
   BEGIN

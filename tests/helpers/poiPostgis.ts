@@ -52,8 +52,14 @@ function wrap(db: PGlite): PostgisDb {
 /** The nine publisher tables, the runtime role and migration 001, with no rows. */
 export async function createNeonBranchFixture(): Promise<PostgisDb> {
   const db = await PGlite.create({ extensions: { postgis, pg_trgm } });
-  await db.exec(`CREATE ROLE hdb_benchmark_runtime; ${NEON_REFRESH_SCHEMA}`);
-  const fixture = wrap(db);
-  await fixture.run(neonSql("001_postgis_nearby.sql"));
-  return fixture;
+  // Until setup succeeds no caller holds the handle, so a failure here must close the database itself.
+  try {
+    await db.exec(`CREATE ROLE hdb_benchmark_runtime; ${NEON_REFRESH_SCHEMA}`);
+    const fixture = wrap(db);
+    await fixture.run(neonSql("001_postgis_nearby.sql"));
+    return fixture;
+  } catch (error) {
+    await db.close().catch(() => undefined);
+    throw error;
+  }
 }
