@@ -250,7 +250,7 @@ describe("sql/neon/verify_poi_schema.sql", () => {
     const notices: string[] = [];
     await migrated.db.exec(VERIFIER, { onNotice: (notice) => notices.push(notice.message ?? "") });
     expect(notices.join("\n")).toMatch(
-      /POI schema holds: 30 invalid statements each rejected by its own constraint/,
+      /POI schema holds: 34 invalid statements each rejected by its own constraint/,
     );
     expect(await rowCounts(migrated)).toEqual(EMPTY);
   });
@@ -285,6 +285,24 @@ describe("sql/neon/verify_poi_schema.sql", () => {
 
   /** The migration with one rule removed or weakened, and the probe that must then report it. */
   const MUTANT_SCHEMAS: [string, string, string, string][] = [
+    [
+      "the admitted-source rule on a publication",
+      "CREATE TRIGGER poi_publication_accepted_source\n  BEFORE INSERT OR UPDATE OF status, source_id ON public.poi_publication\n  FOR EACH ROW EXECUTE FUNCTION public.poi_publication_accepted_needs_admitted_source();",
+      "",
+      "accepting a publication of a source that is not admitted: accepted (expected SQLSTATE 23514)",
+    ],
+    [
+      "the rule that a source with an accepted publication stays admitted",
+      "CREATE TRIGGER poi_source_admission_guard\n  BEFORE UPDATE OF admission_status ON public.poi_source\n  FOR EACH ROW EXECUTE FUNCTION public.poi_source_admitted_while_accepted();",
+      "",
+      "withdrawing the admission of a source that has an accepted publication: accepted (expected SQLSTATE 23514)",
+    ],
+    [
+      "the counterpart rule of an ambiguous entity",
+      "    CHECK ((resolution_class = 'ambiguous') = (cardinality(ambiguous_with) > 0)),",
+      "    CHECK (resolution_class = 'ambiguous' OR cardinality(ambiguous_with) = 0),",
+      "an ambiguous entity that names no counterpart: accepted (expected SQLSTATE 23514)",
+    ],
     [
       "the one-accepted-publication index",
       "CREATE UNIQUE INDEX poi_publication_one_accepted\n  ON public.poi_publication (source_id) WHERE status = 'accepted';",
@@ -458,7 +476,12 @@ describe("row shapes: DDL, TypeScript types and Zod schemas", () => {
   });
 
   const VALID: { [Table in keyof PoiTableRows]: PoiTableRows[Table] } = {
-    poi_rule_set: { ruleSetVersion: "a".repeat(64), canonicalDocument: "{}", isActive: true },
+    // sha256 of the two bytes `{}`: printf '{}' | shasum -a 256
+    poi_rule_set: {
+      ruleSetVersion: "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      canonicalDocument: "{}",
+      isActive: true,
+    },
     poi_source: {
       sourceId: "nea-hawker-centres",
       publisher: "National Environment Agency",
@@ -561,6 +584,16 @@ describe("row shapes: DDL, TypeScript types and Zod schemas", () => {
 
   it.each([
     ["an unknown field", "poi_rule_set", { note: "x" }],
+    [
+      "a rule-set version that is not the hash of its document",
+      "poi_rule_set",
+      { canonicalDocument: "{ }" },
+    ],
+    [
+      "an ambiguous entity that names no counterpart",
+      "poi_entity",
+      { resolutionClass: "ambiguous" },
+    ],
     ["lng out of the admission box", "poi_observation", { lng: 104.16 }],
     ["lat above the admission box", "poi_observation", { lat: 1.48 }],
     ["lng without lat", "poi_observation", { lat: null }],

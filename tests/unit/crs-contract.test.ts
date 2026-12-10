@@ -180,6 +180,21 @@ describe("coordinate-system contract (static)", () => {
         "ST_ClusterDBSCAN is planar",
       ],
       ["an area in square degrees", "SELECT ST_Area(o.footprint)", "ST_Area must measure"],
+      [
+        "containment decided on 4326 geometry",
+        "SELECT 1 WHERE ST_Contains(o.footprint, p.location::geometry)",
+        "ST_Contains must compare two SVY21 geometries",
+      ],
+      [
+        "an intersection of a geography with a geometry",
+        "SELECT 1 WHERE ST_Intersects(o.location, o.footprint)",
+        "ST_Intersects must compare two SVY21 geometries or two geography operands",
+      ],
+      [
+        "a predicate with no geography form given geography",
+        "SELECT 1 WHERE ST_Within(a.location, b.location)",
+        "ST_Within must compare two SVY21 geometries",
+      ],
     ])("%s", (_name, sql, message) => {
       expect(
         crsViolations(sql, new Set(["location"]), new Set(["loc_svy21", "footprint_svy21"])).join(

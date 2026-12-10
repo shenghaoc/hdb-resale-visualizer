@@ -85,6 +85,23 @@ function isSvy21Operand(operand: string, svy21Names: ReadonlySet<string>): boole
 
 /** Functions whose numeric argument or result is in the units of the geometry's SRID, and that have no geography form. */
 const PLANAR_ONLY_FUNCTIONS = ["ST_ClusterDBSCAN", "ST_ClusterWithin", "ST_DFullyWithin"];
+/**
+ * Topological predicates (R4.2: containment is decided on SVY21). On two SVY21 geometries they are planar and exact
+ * for the projected shapes; the three that PostGIS also defines on geography may compare two geography operands.
+ */
+const PREDICATES = [
+  "ST_Contains",
+  "ST_ContainsProperly",
+  "ST_Within",
+  "ST_Covers",
+  "ST_CoveredBy",
+  "ST_Intersects",
+  "ST_Touches",
+  "ST_Crosses",
+  "ST_Overlaps",
+  "ST_Disjoint",
+];
+const GEOGRAPHY_PREDICATES = new Set(["ST_Covers", "ST_CoveredBy", "ST_Intersects"]);
 /** Measures that are metres on geography and SRID units on geometry. */
 const MEASURES = ["ST_Area", "ST_Length", "ST_Perimeter", "ST_Buffer"];
 
@@ -140,6 +157,23 @@ export function crsViolations(
         !geometries.every((operand) => isSvy21Operand(operand, declaredSvy21))
       )
         found.push(`${fn} is planar and must read SVY21 geometry, found ${fn}(${args.join(", ")})`);
+    }
+  }
+  for (const fn of PREDICATES) {
+    for (const args of callsOf(sql, fn)) {
+      const operands = args.slice(0, 2);
+      const all = (test: (operand: string) => boolean) =>
+        operands.length === 2 && operands.every(test);
+      if (
+        !all((operand) => isSvy21Operand(operand, declaredSvy21)) &&
+        !(
+          GEOGRAPHY_PREDICATES.has(fn) &&
+          all((operand) => isGeographyOperand(operand, geographyNames))
+        )
+      )
+        found.push(
+          `${fn} must compare two SVY21 geometries${GEOGRAPHY_PREDICATES.has(fn) ? " or two geography operands" : ""}, found ${fn}(${args.join(", ")})`,
+        );
     }
   }
   for (const fn of MEASURES) {

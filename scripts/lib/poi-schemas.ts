@@ -4,6 +4,7 @@
  * they infer exactly the types of `shared/poi/types.ts` (`tests/unit/poi-schema.test.ts` fails when the DDL, the
  * types or these schemas move apart).
  */
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import { POI_ADMISSION_BOX } from "../../shared/poi/region";
 import {
@@ -174,8 +175,8 @@ export const poiEntityRowSchema = z
     "lng and lat come together, and are absent exactly for position method none",
   )
   .refine(
-    (row) => row.resolutionClass === "ambiguous" || row.ambiguousWith.length === 0,
-    "only an ambiguous entity lists the entities it is ambiguous with",
+    (row) => (row.resolutionClass === "ambiguous") === row.ambiguousWith.length > 0,
+    "an ambiguous entity names the entities it is ambiguous with, and only an ambiguous entity does",
   )
   .refine((row) => row.parentEntityId !== row.entityId, "an entity is not its own parent");
 
@@ -193,11 +194,18 @@ export const poiEntityAliasRowSchema = z
   })
   .refine((row) => row.oldEntityId !== row.newEntityId, "an alias maps an id to a different id");
 
-export const poiRuleSetRowSchema = z.strictObject({
-  ruleSetVersion: sha256Hex,
-  canonicalDocument: z.string(),
-  isActive: z.boolean(),
-});
+export const poiRuleSetRowSchema = z
+  .strictObject({
+    ruleSetVersion: sha256Hex,
+    canonicalDocument: z.string(),
+    isActive: z.boolean(),
+  })
+  .refine(
+    (row) =>
+      row.ruleSetVersion ===
+      createHash("sha256").update(row.canonicalDocument, "utf8").digest("hex"),
+    "a rule set's version is the SHA-256 of its canonical document",
+  );
 
 /** Table name to schema, in the order rows must be written (referenced tables first). */
 export const POI_ROW_SCHEMAS = {

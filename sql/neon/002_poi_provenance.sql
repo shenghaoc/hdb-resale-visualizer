@@ -47,7 +47,9 @@ BEGIN
     END IF;
   END LOOP;
   IF to_regprocedure('public.poi_assert_svy21(geometry)') IS NOT NULL
-    OR to_regprocedure('public.poi_observation_is_immutable()') IS NOT NULL THEN
+    OR to_regprocedure('public.poi_observation_is_immutable()') IS NOT NULL
+    OR to_regprocedure('public.poi_publication_accepted_needs_admitted_source()') IS NOT NULL
+    OR to_regprocedure('public.poi_source_admitted_while_accepted()') IS NOT NULL THEN
     RAISE EXCEPTION 'POI provenance already present: a poi_* function exists; this file does not upgrade an earlier version';
   END IF;
 END
@@ -133,6 +135,47 @@ CREATE TABLE public.poi_publication (
   -- The target of poi_observation's composite reference: an observation's source is its publication's source.
   CONSTRAINT poi_publication_source_pair UNIQUE (publication_id, source_id)
 );
+
+-- Only an admitted source may have an accepted publication (R1.1): a CHECK cannot read another table, so two
+-- triggers hold the rule from both sides. Each reports SQLSTATE 23514 with a constraint name, as a CHECK would.
+-- Not SECURITY DEFINER.
+CREATE FUNCTION public.poi_publication_accepted_needs_admitted_source()
+RETURNS trigger LANGUAGE plpgsql
+SET search_path = pg_catalog, pg_temp AS $function$
+BEGIN
+  -- The row lock makes a concurrent change of the source's admission wait for this transaction.
+  IF NEW.status = 'accepted' AND NOT EXISTS (
+    SELECT 1 FROM public.poi_source AS s
+    WHERE s.source_id = NEW.source_id AND s.admission_status = 'admitted'
+    FOR SHARE
+  ) THEN
+    RAISE EXCEPTION 'publication % cannot be accepted: source % is not admitted', NEW.publication_id, NEW.source_id
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'poi_publication_accepted_needs_admitted_source';
+  END IF;
+  RETURN NEW;
+END
+$function$;
+CREATE TRIGGER poi_publication_accepted_source
+  BEFORE INSERT OR UPDATE OF status, source_id ON public.poi_publication
+  FOR EACH ROW EXECUTE FUNCTION public.poi_publication_accepted_needs_admitted_source();
+
+CREATE FUNCTION public.poi_source_admitted_while_accepted()
+RETURNS trigger LANGUAGE plpgsql
+SET search_path = pg_catalog, pg_temp AS $function$
+BEGIN
+  IF NEW.admission_status <> 'admitted' AND EXISTS (
+    SELECT 1 FROM public.poi_publication AS p
+    WHERE p.source_id = NEW.source_id AND p.status = 'accepted'
+  ) THEN
+    RAISE EXCEPTION 'source % has an accepted publication and must stay admitted until it is superseded or quarantined', NEW.source_id
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'poi_source_admitted_while_accepted';
+  END IF;
+  RETURN NEW;
+END
+$function$;
+CREATE TRIGGER poi_source_admission_guard
+  BEFORE UPDATE OF admission_status ON public.poi_source
+  FOR EACH ROW EXECUTE FUNCTION public.poi_source_admitted_while_accepted();
 -- One accepted publication per source. Promotion supersedes the previous one in the same transaction.
 CREATE UNIQUE INDEX poi_publication_one_accepted
   ON public.poi_publication (source_id) WHERE status = 'accepted';
@@ -261,8 +304,9 @@ CREATE TABLE public.poi_entity (
   CONSTRAINT poi_entity_lng_lat_together CHECK ((lng IS NULL) = (lat IS NULL)),
   CONSTRAINT poi_entity_position_method_matches CHECK ((position_method = 'none') = (lng IS NULL)),
   -- Only an ambiguous entity names the entities it could not be told apart from (R7.3).
-  CONSTRAINT poi_entity_ambiguous_with_only_when_ambiguous
-    CHECK (resolution_class = 'ambiguous' OR cardinality(ambiguous_with) = 0),
+  -- An ambiguous entity names the entities it is ambiguous with, and only an ambiguous entity does (R7.3).
+  CONSTRAINT poi_entity_ambiguous_names_counterparts
+    CHECK ((resolution_class = 'ambiguous') = (cardinality(ambiguous_with) > 0)),
   CONSTRAINT poi_entity_not_its_own_parent CHECK (parent_entity_id <> entity_id)
 );
 CREATE INDEX poi_entity_location_gist ON public.poi_entity USING GIST (location);
@@ -293,5 +337,7 @@ REVOKE ALL ON TABLE
   public.poi_entity, public.poi_entity_member, public.poi_entity_alias, public.poi_rule_set
   FROM PUBLIC, hdb_benchmark_runtime;
 REVOKE EXECUTE ON FUNCTION public.poi_observation_is_immutable() FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION public.poi_publication_accepted_needs_admitted_source() FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION public.poi_source_admitted_while_accepted() FROM PUBLIC;
 
 COMMIT;

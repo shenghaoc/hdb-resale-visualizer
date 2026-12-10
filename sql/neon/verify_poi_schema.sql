@@ -45,7 +45,7 @@ BEGIN
     + (SELECT count(*) FROM public.poi_entity_member) + (SELECT count(*) FROM public.poi_entity_alias)
     INTO rows_before;
 
-  -- Fixture: 15 valid rows. Each must be accepted, or the probes below would fail for the wrong reason.
+  -- Fixture: 17 valid rows. Each must be accepted, or the probes below would fail for the wrong reason.
   -- The fixture rule set is the active one unless the branch already has an active rule set.
   INSERT INTO public.poi_rule_set (rule_set_version, canonical_document, is_active)
   VALUES (rule_set, doc, NOT EXISTS (SELECT 1 FROM public.poi_rule_set WHERE is_active));
@@ -58,12 +58,17 @@ BEGIN
       'admitted'),
     ('verify-fixture-b', 'Fixture', 'd_b', 'https://example.invalid/b', 'SODL-1.0', 'https://example.invalid/l',
       'attribution', 'Fixture B', 'group-b', 20, 'anonymous-download', 'EPSG:4326', 'source-polygon', 'OBJECTID',
-      'admitted');
+      'admitted'),
+    -- Not admitted: it may stage a publication, and may not have it accepted.
+    ('verify-fixture-n', 'Fixture', 'd_n', 'https://example.invalid/n', 'SODL-1.0', 'https://example.invalid/l',
+      'attribution', 'Fixture N', 'group-n', 40, 'anonymous-download', 'EPSG:4326', 'source-point', 'OBJECTID',
+      'candidate');
   INSERT INTO public.poi_publication (publication_id, source_id, content_sha256, retrieved_at, record_count, status)
   VALUES
     (h || 'a', 'verify-fixture-a', h || '1', '2026-12-01T00:00:00Z', 2, 'accepted'),
     (h || 'b', 'verify-fixture-b', h || '2', '2026-12-01T00:00:00Z', 1, 'accepted'),
-    (h || 'c', 'verify-fixture-a', h || '3', '2026-11-01T00:00:00Z', 2, 'superseded');
+    (h || 'c', 'verify-fixture-a', h || '3', '2026-11-01T00:00:00Z', 2, 'superseded'),
+    (h || '7', 'verify-fixture-n', h || '5', '2026-12-01T00:00:00Z', 0, 'staged');
   INSERT INTO public.poi_observation (observation_id, record_id, publication_id, source_id, kind,
     source_record_key, label_kind, lifecycle, lng, lat, position_method, admission, exclusion_code, licence_class)
   VALUES
@@ -215,7 +220,19 @@ BEGIN
             record_key_spec, admission_status)
           VALUES ('verify-fixture-c', 'Fixture', 'd_c', 'https://example.invalid/c', 'SODL-1.0', 'https://example.invalid/l',
             'attribution', 'Fixture C', 'group-c', 30, 'anonymous-download', 'EPSG:4326', 'source-point', 'id', 'approved')$s$),
-      ('an entity that lists ambiguous partners without being ambiguous', '23514', 'poi_entity_ambiguous_with_only_when_ambiguous',
+      ('accepting a publication of a source that is not admitted', '23514', 'poi_publication_accepted_needs_admitted_source',
+        format($s$UPDATE public.poi_publication SET status = 'accepted' WHERE publication_id = %L$s$, h || '7')),
+      ('a new accepted publication of a source that is not admitted', '23514', 'poi_publication_accepted_needs_admitted_source',
+        format($s$INSERT INTO public.poi_publication (publication_id, source_id, content_sha256, retrieved_at, record_count, status)
+          VALUES (%L, 'verify-fixture-n', %L, '2026-12-02T00:00:00Z', 1, 'accepted')$s$, h || 'd', h || '4')),
+      ('withdrawing the admission of a source that has an accepted publication', '23514', 'poi_source_admitted_while_accepted',
+        $s$UPDATE public.poi_source SET admission_status = 'candidate' WHERE source_id = 'verify-fixture-a'$s$),
+      ('an ambiguous entity that names no counterpart', '23514', 'poi_entity_ambiguous_names_counterparts',
+        format($s$INSERT INTO public.poi_entity (entity_id, kind, rule_set_version, anchor_record_id, name, resolution_class,
+            corroboration_scope, lifecycle, lng, lat, position_method)
+          VALUES (%L, 'hawker_centre', %L, %L, 'Fixture', 'ambiguous', 'multi-source', 'operational', 103.8, 1.3,
+            'source-point')$s$, h || 'f', rule_set, h || '2')),
+      ('an entity that lists ambiguous partners without being ambiguous', '23514', 'poi_entity_ambiguous_names_counterparts',
         format($s$INSERT INTO public.poi_entity (entity_id, kind, rule_set_version, anchor_record_id, name, resolution_class,
             corroboration_scope, lifecycle, lng, lat, position_method, ambiguous_with)
           VALUES (%L, 'hawker_centre', %L, %L, 'Fixture', 'verified', 'multi-source', 'operational', 103.8, 1.3,
@@ -257,7 +274,7 @@ BEGIN
     + (SELECT count(*) FROM public.poi_entity) + (SELECT count(*) FROM public.poi_match)
     + (SELECT count(*) FROM public.poi_rule_set) + (SELECT count(*) FROM public.poi_source)
     + (SELECT count(*) FROM public.poi_entity_member) + (SELECT count(*) FROM public.poi_entity_alias)
-    - rows_before - 15
+    - rows_before - 17
     INTO leaked;
   IF leaked <> 0 THEN
     failures := failures || format('rows: a probe left %s rows behind', leaked);
