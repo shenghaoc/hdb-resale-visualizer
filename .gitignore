@@ -155,7 +155,7 @@ Thumbs.db
 public/data/
 
 # Locally-staged API fixtures (`pnpm run setup:fixtures`) for E2E preview.
-# Production Pages Functions take priority over any same-path static files.
+# Git-ignored, so a deploy built from the repository never contains them.
 public/api/
 
 # Legacy on-disk geocode/routing caches — replaced by D1 tables.

@@ -6,7 +6,7 @@ import { maxLeaseCommenceYear, MIN_LEASE_COMMENCE_YEAR } from "../../shared/prod
  * suite.
  *
  * The listing-check panel calls the POST `/api/comparable-transactions`
- * endpoint, which is a Cloudflare Pages Function backed by D1. E2E runs against
+ * endpoint, which the Cloudflare Worker answers from the database. E2E runs against
  * `vite preview` (a static server), so that POST cannot be served from the
  * staged static fixtures the way the GET endpoints are. We therefore intercept
  * it with `page.route` and fulfill it with a controlled `ListingComparableSet`.

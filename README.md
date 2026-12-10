@@ -2,13 +2,13 @@
 
 # HDB Resale Visualizer
 
-Map-first Singapore HDB resale explorer built for real buying decisions, not price prediction. The app uses official public datasets, persists them in Cloudflare D1, and serves a fast React UI through a Cloudflare Worker that reuses the handlers under `functions/api/*`.
+Map-first Singapore HDB resale explorer built for real buying decisions, not price prediction. The app uses official public datasets, stores them in a database (Neon Postgres in production, Cloudflare D1 as the fallback and rollback store), and serves a fast React UI through a Cloudflare Worker that reuses the handlers under `functions/api/*`.
 
 ## Stack
 
 - Vite + React 19 + TypeScript (frontend)
-- Cloudflare Worker routing same-origin API handlers from `functions/api/*`, backed by Cloudflare D1, with public reads served from Neon via Hyperdrive when `PUBLIC_DATA_BACKEND` selects it (see [public-read backend](docs/architecture/public-read-backend.md))
-- MapLibre GL JS with OneMap GreyLite tiles
+- Cloudflare Worker routing same-origin API handlers from `functions/api/*`. Public reads are served from Neon via Hyperdrive: the committed `wrangler.jsonc` sets `PUBLIC_DATA_BACKEND` to `neon`. Cloudflare D1 is the fallback when the selector is unset, the rollback target, and the store for shortlist sync (see [public-read backend](docs/architecture/public-read-backend.md))
+- MapLibre GL JS with OneMap Default (light theme) and Night (dark theme) raster tiles
 - Shadcn-style card and list primitives for block results and shortlist comparison
 - Recharts for block-level trend charts
 - Node.js 24 + Vite+ (`vp`) for package management, scripts, and CI
@@ -52,7 +52,7 @@ A full user guide is available in [docs/guide/user-guide.md](docs/guide/user-gui
 - Budget match badges highlight blocks within your target range
 - Block detail drawer shows lease remaining, floor area range, transaction history, and a trend chart
 - Stores a browser-local shortlist with per-block notes and target prices
-- Reads all live data through same-origin Worker API routes over Cloudflare D1; the frontend never touches data.gov.sg or OneMap at runtime
+- Reads all live data through same-origin Worker API routes (Neon in production, Cloudflare D1 as the fallback); the frontend never touches data.gov.sg or OneMap at runtime
 
 ## Official data sources
 
@@ -64,7 +64,7 @@ A full user guide is available in [docs/guide/user-guide.md](docs/guide/user-gui
 - [SFA Licensed Supermarkets](https://data.gov.sg/datasets/d_11edd0117280c5776651d7891114c88c/view)
 - [NParks Parks and Nature Reserves](https://data.gov.sg/datasets/d_0542d48f0991541706b58059381a6eca/view)
 - [data.gov.sg API docs](https://guide.data.gov.sg/developer-guide/api-overview)
-- [OneMap basemap docs](https://www.onemap.gov.sg/docs/maps/greylite.html)
+- [OneMap basemap docs](https://www.onemap.gov.sg/docs/maps/)
 
 ## Local development
 
@@ -84,7 +84,7 @@ There are three local data modes. Mixing them up is the usual cause of empty map
 
 `vp dev` serves the SPA on `http://localhost:5173`. Docs under `/docs` work here because they are bundled markdown, not D1.
 
-`vp run setup:fixtures` is **not** a D1 seed. It stages fixture JSON for `vite preview` / Playwright. Those files have no production effect because the Worker handlers win over static `/api/*` fallbacks.
+`vp run setup:fixtures` is **not** a D1 seed. It stages fixture JSON for `vite preview` / Playwright. Those files are git-ignored (`public/api/`), so a deploy built from the repository does not contain them.
 
 `vp run db:migrate:local` creates schema only. The emulator starts empty — there is no JSON→D1 importer in this repo. `wrangler d1 execute hdb-resale --local --file=<sql>` can load SQL you supply; `tests/fixtures/public-data/` is JSON, not that SQL. `vp run sync-data` always writes **remote** D1 via the Cloudflare HTTP API and does not fill the local emulator.
 
@@ -97,7 +97,7 @@ vp run dev:functions        # builds, then runs `wrangler dev` against local D1
 
 ### Manual remote D1 refresh
 
-Nightly `refresh-data.yml` is gone (data.gov.sg rate limits and upcoming D1 rate enforcement). Production data stays at the last successful sync until a maintainer runs:
+Nightly `refresh-data.yml` is gone (data.gov.sg rate limits and upcoming D1 rate enforcement). The D1 dataset stays at the last successful sync until a maintainer runs:
 
 ```bash
 vp run sync-data
@@ -174,7 +174,10 @@ run them explicitly or via CI.
 8. Writes generated artifacts back to D1 (`manifest`, `blocks`, `block_details`, `comparisons`, `town_flat_type_trends`, `mrt_geojson`, `transactions`).
 
 The Worker routes requests to the handlers under `functions/api/*`, which read
-those tables on every request. Request contracts (including search, suggest,
+those tables through the public-read boundary: from Neon in production, from D1
+when `PUBLIC_DATA_BACKEND` is `d1` or unset. `sync-data` writes D1 only; the
+separate manual publisher (`vp run sync-data:neon`) writes the Neon tables on
+the isolated benchmark branch only. Request contracts (including search, suggest,
 comparable transactions, and shortlist sync) live in
 [docs/architecture/artifact-contracts.md](docs/architecture/artifact-contracts.md).
 The forward-only schema is the ordered set of files in `migrations/*.sql`;
@@ -205,8 +208,8 @@ The three Cloudflare variables are required for `vp run sync-data`; everything e
 
 ## Deployment
 
-- **Application deploy**: Cloudflare Workers Builds deploys from the connected Git repository (`wrangler.jsonc` declares the D1 binding `DB` and runs `vp run build:deploy` via the `build.command`). GitHub Actions does not run `wrangler deploy`. PR previews share the production D1 binding — there is no per-PR sync.
-- **CI** (`.github/workflows/ci.yml`): `vp install` then `vp run check` (format check, typed lint, typecheck, unit/integration tests, production build) on every PR. E2E smoke (`.github/workflows/e2e.yml`) runs separately when UI-affecting paths change, staging fixtures to `public/api/` for preview only. No data artifact caching — runtime reads from D1.
+- **Application deploy**: Cloudflare Workers Builds deploys from the connected Git repository (`wrangler.jsonc` declares the D1 binding `DB` and runs `pnpm build:deploy` via the `build.command`). GitHub Actions does not run `wrangler deploy`. PR previews share the production D1 binding — there is no per-PR sync.
+- **CI** (`.github/workflows/ci.yml`): `vp install` then `vp run check` (format check, typed lint, typecheck, unit/integration tests, production build) on every PR. E2E smoke (`.github/workflows/e2e.yml`) runs separately when UI-affecting paths change, staging fixtures to `public/api/` for preview only. No data artifact caching — runtime reads come from the database (Neon in production, D1 as the fallback).
 - **Data refresh**: disabled. The nightly `refresh-data.yml` workflow was removed because data.gov.sg rate-limited the sync and Cloudflare has announced strict D1 rate enforcement. The dataset in D1 is frozen at its last successful sync; `vp run sync-data` can still be run manually against remote D1 if a one-off refresh is ever needed. The manual Neon publisher (`vp run sync-data:neon`, `.github/workflows/refresh-neon.yml`) is `workflow_dispatch`-only and pinned to the isolated Neon benchmark branch; nothing schedules it and it does not change what the site serves (see [docs/neon-monthly-refresh-policy.md](docs/neon-monthly-refresh-policy.md)).
 
 ## Notes

@@ -3,10 +3,9 @@
  * `public/api/` with the URL-shaped names the runtime hits (no extensions).
  *
  * Used by Playwright E2E: the production build copies `public/` into `dist/`,
- * and `vite preview` serves whatever is there. In Cloudflare Pages production,
- * Pages Functions under `functions/api/*` always win over static fallbacks
- * with the same path, so these files are dev/test-only and have no production
- * effect.
+ * and `vite preview` serves whatever is there. `public/api/` is git-ignored,
+ * so a deploy built from the repository does not contain these files: they
+ * are dev/test-only.
  */
 import fs from "node:fs/promises";
 import path from "node:path";

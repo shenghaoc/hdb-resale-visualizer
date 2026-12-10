@@ -1,10 +1,10 @@
 # Data Pipeline & Architecture
 
 ## Core Architectural Boundary
-The application separates **build-time ingestion** (Node + GitHub Actions) from **runtime serving** (Cloudflare Worker + D1, with an optional Neon read backend selected by `PUBLIC_DATA_BACKEND`):
-- **Frontend**: React 19 SPA. Only talks to `/api/*` (same-origin Pages Functions).
+The application separates **build-time ingestion** (Node, run manually: no workflow runs `sync-data`, and the Neon publisher's workflow is `workflow_dispatch` only) from **runtime serving** (a Cloudflare Worker; public reads come from Neon or D1 as `PUBLIC_DATA_BACKEND` selects, and shortlists stay on D1):
+- **Frontend**: React 19 SPA. Only talks to `/api/*` (same-origin routes served by the Worker).
 - **Runtime API**: `functions/api/*` route handlers. Public data routes read through the `PublicData` boundary (`functions/_lib/public-data.ts`), answered by D1 or, when `PUBLIC_DATA_BACKEND=neon`, by Neon through Hyperdrive; shortlists stay on D1. Production currently selects Neon, so `scripts/sync-data.ts` refreshing D1 does not change what the site serves until the selector is switched back. See `docs/architecture/public-read-backend.md`.
-- **Pipeline**: `scripts/sync-data.ts` is the single source of truth for ingestion and pushes directly into D1 via the Cloudflare D1 HTTP API. The scheduled `refresh-data.yml` workflow has been removed (data.gov.sg rate limits + upcoming strict D1 rate enforcement made nightly runs untenable for a hobby project), so the D1 dataset is frozen at its last successful sync. The script remains runnable manually if a one-off refresh is ever required. Its opt-in `--plan` / `--check-upstream` modes are read-only upstream probes and `--apply-rehearsal` applies an incremental plan to a loopback emulator only; none of them changes the full publication described below. See `docs/neon-monthly-refresh-policy.md`.
+- **Pipeline**: `scripts/sync-data.ts` is the ingestion entry point for D1 and pushes directly into D1 via the Cloudflare D1 HTTP API. It is not the only entry point: the Neon publisher below reuses the same fetch, normalization and artifact modules. The scheduled `refresh-data.yml` workflow has been removed (data.gov.sg rate limits + upcoming strict D1 rate enforcement made nightly runs untenable for a hobby project), so the D1 dataset is frozen at its last successful sync. The script remains runnable manually if a one-off refresh is ever required. Its opt-in `--plan` / `--check-upstream` modes are read-only upstream probes and `--apply-rehearsal` applies an incremental plan to a loopback emulator only; none of them changes the full publication described below. See `docs/neon-monthly-refresh-policy.md`.
 - **Neon publisher (manual only)**: `scripts/sync-neon.ts` (`vp run sync-data:neon`, workflow `.github/workflows/refresh-neon.yml`, `workflow_dispatch` only, `mode` defaulting to `plan`) reconciles the official sources against the stored Neon publication and writes the changed rows in one PostgreSQL transaction. Downloads, OneMap requests and the artifact build run between two short read-only snapshots, never inside a transaction, and OneMap is used only within explicit per-run budgets that default to zero. Its connection URL is validated against the single isolated benchmark branch named in `scripts/lib/sync/neon.ts`; nothing schedules it, it writes no D1, and a new `NEON_PUBLIC_CACHE_EPOCH` stays a separate manual step. See `docs/neon-monthly-refresh-policy.md`.
 
 ## Data Pipeline Flow (`scripts/sync-data.ts`)
@@ -45,10 +45,11 @@ The application separates **build-time ingestion** (Node + GitHub Actions) from 
 | `GET /api/mrt-stations` | `mrt_geojson` | GeoJSON FeatureCollection. |
 | `GET /api/mrt-exits` | `mrt_geojson` | GeoJSON FeatureCollection. |
 | `GET /api/search` | `blocks` | Coarse filters only; text/geographic search and affordability stay client-side. Cap 2000. |
-| `GET /api/suggest` | `blocks` | Typeahead (`q`, 2–256 chars). Groups: town, street, block, mrt, postal. |
-| `POST /api/comparable-transactions` | `transactions` | Listing Check evidence. `?adjust=time` applies trend-based time adjustment. |
+| `GET /api/suggest` | `blocks`, `mrt_geojson` | Typeahead (`q`, 2–256 chars). Groups: town, street, block, mrt, postal. |
+| `POST /api/comparable-transactions` | `transactions`, `town_flat_type_trends` | Listing Check evidence. `?adjust=time` applies trend-based time adjustment. |
 | `POST /api/shortlist` | `shortlists` | Opt-in create/replace. Only runtime D1 write path for user data. 10 writes / IP / colo / 60s. |
 | `GET /api/nearby-places` (cache miss) | None | Read-only PostGIS SELECT, still gated off; any public activation requires separately approved global cost control. |
+| `GET /api/nearby-capabilities` | None | `{ available }` from configuration only; opens no database connection. |
 | `GET /api/shortlist/{syncCode}` | `shortlists` | Lookup by SHA-256 of the bearer code. 404 for unknown or malformed codes. |
 
 The Worker (`worker/index.ts`) also serves `/sitemap.xml`, `/robots.txt`, `/og/block/{addressKey}.png`, `/og/compare/{townA}/{townB}.png`, and HTML SEO rewrites. A daily cron (`0 3 * * *`) purges shortlist rows unused for 180 days. Full request contracts live in [docs/architecture/artifact-contracts.md](../../docs/architecture/artifact-contracts.md).

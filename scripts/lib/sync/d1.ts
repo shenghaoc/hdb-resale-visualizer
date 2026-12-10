@@ -1,8 +1,8 @@
 /**
  * Cloudflare D1 HTTP client used by the sync-data pipeline.
  *
- * The sync runs in Node (GitHub Actions or developer machine) and writes
- * directly to the same D1 database that the Worker reads from at runtime.
+ * The sync runs in Node on a maintainer's machine (no workflow runs it) and
+ * writes directly to the D1 database that is bound to the Worker.
  *
  * D1 REST API reference:
  *   POST /accounts/{account_id}/d1/database/{database_id}/query
