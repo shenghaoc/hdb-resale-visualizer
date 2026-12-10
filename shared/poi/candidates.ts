@@ -93,7 +93,12 @@ export type PoiCandidateParams = readonly [
   publicationIds: readonly string[],
 ];
 
-/** The parameters of `POI_CANDIDATE_SQL` for one kind; the radii and the cap come from `constants.ts` only. */
+/**
+ * The parameters of `POI_CANDIDATE_SQL` for one kind; the radii and the cap come from `constants.ts` only.
+ *
+ * The statement reads no publication status. A runner must pass the accepted publications explicitly (and a staged
+ * one only while it resolves it before promotion); a publication that is not named contributes no observation.
+ */
 export function poiCandidateParams(
   kind: PoiKind,
   publicationIds: readonly string[],
