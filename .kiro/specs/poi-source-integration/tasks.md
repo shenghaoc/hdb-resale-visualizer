@@ -1,6 +1,6 @@
 # Tasks: POI Source Integration
 
-> Execution checklist. Nothing below is done; the spec itself is the only deliverable so far. Each phase is one small pull request (two where noted), independently verifiable, in dependency order. "Disposable branch" means a throwaway copy-on-write Neon branch; no phase runs against production, deploys a Worker or flips `NEON_SPATIAL_ENABLED`. Requirement ids refer to `requirements.md`; design sections to `design.md`.
+> Execution checklist. A ticked box is merged work; everything else is not started. Each phase is one small pull request (two where noted), independently verifiable, in dependency order. SQL verifiers run in CI on an in-process PostgreSQL with PostGIS (PGlite); "disposable branch" means a throwaway copy-on-write Neon branch, needed only where a task says it needs the real corpus. No phase runs against production, deploys a Worker or flips `NEON_SPATIAL_ENABLED`. Requirement ids refer to `requirements.md`; design sections to `design.md`.
 
 ## Phase 0 - Owner decisions and samples (no code)
 
@@ -35,10 +35,10 @@
 
 ## Phase 3 - Name normalisation
 
-- [ ] **T3.1** Add `shared/poi/lexicon.ts` (versioned: stop words, subtype lexicons, abbreviation maps, level patterns, station-code pattern) and `shared/poi/normalize.ts` implementing design section 7.
+- [x] **T3.1** Add `shared/poi/lexicon.ts` (versioned: stop words, subtype lexicons, abbreviation maps, level patterns, station-code pattern) and `shared/poi/normalize.ts` implementing design section 7. `tests/unit/poi-purity.test.ts` fails when a file under `shared/poi/` imports I/O, database, network or `src/` code.
   -> Table-driven tests built from real source strings (code labels, `Queen Street Blk 270 (Albert Centre)`, `ST. MARGARET'S SCHOOL (SECONDARY)`, `SENG KANG`, `PK`/`PG`/`OS`/`FC`, `<Null>`, trailing spaces) pass; level and subtype words are never dropped; the function is pure. (R6.1, R6.2, R6.4, R6.5)
-- [ ] **T3.2** Add the name-channel function (`EXACT`, `ALIAS`, `NEAR_SPELL`, `NEAR_EXT`, `NEAR_SUBTYPE`, `DIFF`, `NA`).
-  -> Tests include pairs that a trigram rule would get wrong (Zhenghua/Zhonghua, Chua/Yio Chu Kang, Yishun/Yishun Town) and assert they are not `EXACT` or `ALIAS`. (R6.3)
+- [x] **T3.2** Add the name-channel function (`EXACT`, `ALIAS`, `NEAR_SPELL`, `NEAR_EXT`, `NEAR_SUBTYPE`, `DIFF`, `NA`) in `shared/poi/name-channel.ts`.
+  -> Tests include pairs that a trigram rule would get wrong (Zhenghua/Zhonghua, Chua Chu Kang/Yio Chu Kang, Yishun/Yishun Town) and assert they are not `EXACT` or `ALIAS`; a trigram-only acceptance mutant fails them. (R6.3)
 
 ## Phase 4 - Candidate generation
 
