@@ -96,7 +96,14 @@ describe("shared/poi purity guard", () => {
   it("finds the modules it guards", () => {
     const names = poiFiles().map((file) => relative(POI_DIR, file));
     expect(names).toEqual(
-      expect.arrayContaining(["lexicon.ts", "name-channel.ts", "normalize.ts"]),
+      expect.arrayContaining([
+        "decide.ts",
+        "entities.ts",
+        "ids.ts",
+        "lexicon.ts",
+        "name-channel.ts",
+        "normalize.ts",
+      ]),
     );
   });
 
